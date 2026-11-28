@@ -1,0 +1,81 @@
+name: Check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      GITLEAKS_VERSION: 8.30.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the secret scan reads the full history
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install gitleaks
+        run: |
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL -O "$base/$archive" -O "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          grep " $archive\$" "gitleaks_${GITLEAKS_VERSION}_checksums.txt" | sha256sum --check -
+          sudo tar -xzf "$archive" -C /usr/local/bin gitleaks
+          gitleaks version
+
+      # With no Go package yet, go vet and go test ./... would fail on the empty pattern, so say so and skip them.
+      - name: Find Go packages
+        id: packages
+        run: |
+          count=$(go list ./... 2>/dev/null | wc -l)
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          [ "$count" -gt 0 ] || echo "::notice::No Go packages yet: vet, test and build are skipped"
+
+      - name: Vet
+        if: steps.packages.outputs.count != '0'
+        run: go vet ./...
+
+      - name: Test
+        if: steps.packages.outputs.count != '0'
+        run: go test ./...
+
+      - name: Cross-compile
+        if: steps.packages.outputs.count != '0'
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          for target in windows/amd64 linux/amd64 darwin/arm64; do
+            GOOS=${target%/*} GOARCH=${target#*/} go build -trimpath ./...
+          done
+
+      - name: Hook tests
+        run: sh test/hooks_test.sh
+
+      # Finds what the local hooks should have refused; it cannot prevent anything.
+      - name: Secret scan of the full history
+        run: gitleaks git --redact --no-banner --verbose .
+
+      # The terms are secret, so a match is reported without naming the term or the line.
+      - name: Denylist scan of the full history
+        env:
+          DENYLIST: ${{ secrets.DENYLIST }}
+        run: |
+          if [ -z "$DENYLIST" ]; then
+            echo "::warning::DENYLIST secret not available: denylist scan skipped"
+            exit 0
+          fi
+          printf '%s\n' "$DENYLIST" | tr -d '\r' | grep -v '^[[:space:]]*#' | grep -v '^[[:space:]]*$' > "$RUNNER_TEMP/terms"
+          git log --all -p --format='%an <%ae>%n%cn <%ce>%n%B' > "$RUNNER_TEMP/history"
+          git ls-files > "$RUNNER_TEMP/names"
+          if grep -aiqF -f "$RUNNER_TEMP/terms" "$RUNNER_TEMP/history" "$RUNNER_TEMP/names"; then
+            echo "::error::a denylist term is in the history or in a file name"
+            exit 1
+          fi
