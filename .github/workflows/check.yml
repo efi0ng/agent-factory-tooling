@@ -31,30 +31,24 @@ jobs:
           sudo tar -xzf "$archive" -C /usr/local/bin gitleaks
           gitleaks version
 
-      # With no Go package yet, go vet and go test ./... would fail on the empty pattern, so say so and skip them.
-      - name: Find Go packages
-        id: packages
-        run: |
-          count=$(go list ./... 2>/dev/null | wc -l)
-          echo "count=$count" >> "$GITHUB_OUTPUT"
-          [ "$count" -gt 0 ] || echo "::notice::No Go packages yet: vet, test and build are skipped"
-
       - name: Vet
-        if: steps.packages.outputs.count != '0'
         run: go vet ./...
 
       - name: Test
-        if: steps.packages.outputs.count != '0'
         run: go test ./...
 
       - name: Cross-compile
-        if: steps.packages.outputs.count != '0'
         env:
           CGO_ENABLED: "0"
         run: |
           for target in windows/amd64 linux/amd64 darwin/arm64; do
             GOOS=${target%/*} GOARCH=${target#*/} go build -trimpath ./...
           done
+
+      # A tool whose source differs from the pull request's merge-base needs a new changes/<tool>/<name>.md.
+      - name: Change files
+        if: github.event_name == 'pull_request'
+        run: go run ./internal/changecheck --base "origin/${{ github.base_ref }}"
 
       - name: Hook tests
         run: sh test/hooks_test.sh
