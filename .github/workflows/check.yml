@@ -23,13 +23,7 @@ jobs:
           go-version-file: go.mod
 
       - name: Install gitleaks
-        run: |
-          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
-          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          curl -fsSL -O "$base/$archive" -O "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
-          grep " $archive\$" "gitleaks_${GITLEAKS_VERSION}_checksums.txt" | sha256sum --check -
-          sudo tar -xzf "$archive" -C /usr/local/bin gitleaks
-          gitleaks version
+        run: sh .github/scripts/install-gitleaks.sh
 
       - name: Vet
         run: go vet ./...
@@ -50,8 +44,10 @@ jobs:
         if: github.event_name == 'pull_request'
         run: go run ./internal/changecheck --base "origin/${{ github.base_ref }}"
 
-      - name: Hook tests
-        run: sh test/hooks_test.sh
+      - name: Hook and scan tests
+        run: |
+          sh test/hooks_test.sh
+          sh test/denylist_scan_test.sh
 
       # Finds what the local hooks should have refused; it cannot prevent anything.
       - name: Secret scan of the full history
@@ -62,14 +58,6 @@ jobs:
         env:
           DENYLIST: ${{ secrets.DENYLIST }}
         run: |
-          if [ -z "$DENYLIST" ]; then
-            echo "::warning::DENYLIST secret not available: denylist scan skipped"
-            exit 0
-          fi
-          printf '%s\n' "$DENYLIST" | tr -d '\r' | grep -v '^[[:space:]]*#' | grep -v '^[[:space:]]*$' > "$RUNNER_TEMP/terms"
           git log --all -p --format='%an <%ae>%n%cn <%ce>%n%B' > "$RUNNER_TEMP/history"
           git ls-files > "$RUNNER_TEMP/names"
-          if grep -aiqF -f "$RUNNER_TEMP/terms" "$RUNNER_TEMP/history" "$RUNNER_TEMP/names"; then
-            echo "::error::a denylist term is in the history or in a file name"
-            exit 1
-          fi
+          sh .github/scripts/denylist-scan.sh "$RUNNER_TEMP/history" "$RUNNER_TEMP/names"
