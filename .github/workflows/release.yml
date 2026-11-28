@@ -3,10 +3,18 @@ name: Release
 # A push to main with change files under changes/ makes a release: the release commit and tag go straight to main as
 # the release App (the ruleset's only bypass), then the binaries are built from the tag and published. The release
 # commit's own push runs this again and finds no change files. The logic is internal/release; this is the sequence.
+# Run by hand with a tag (gh workflow run release.yml -f tag=v0.YYYYMMDD.N), it only publishes that existing tag: the
+# way to finish a release whose publish job failed. It never replaces a published Release.
 
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "An existing release tag without a GitHub Release, v0.YYYYMMDD.N"
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -17,6 +25,7 @@ concurrency:
 
 jobs:
   pending:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     outputs:
       release: ${{ steps.look.outputs.release }}
@@ -105,11 +114,13 @@ jobs:
           TAG: ${{ steps.prepare.outputs.tag }}
         run: git push --atomic origin HEAD:refs/heads/main "refs/tags/$TAG"
 
+  # After the release job on a push, or alone when run by hand (release is then skipped, not failed).
   publish:
     needs: release
+    if: ${{ !cancelled() && (needs.release.result == 'success' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     env:
-      TAG: ${{ needs.release.outputs.tag }}
+      TAG: ${{ needs.release.outputs.tag || inputs.tag }}
     steps:
       - id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -118,9 +129,27 @@ jobs:
           private-key: ${{ secrets.RELEASE_APP_KEY }}
           permission-contents: write
 
+      # Inline, before the checkout: the steps after it run the tag's own code, which may predate this workflow.
+      - name: The tag is a release tag on origin without a GitHub Release
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          if ! [[ $TAG =~ ^v0\.[0-9]{8}\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::'$TAG' is not a release tag v0.YYYYMMDD.N"
+            exit 1
+          fi
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --silent; then
+            echo "::error::$TAG is not a tag on origin"
+            exit 1
+          fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName >/dev/null 2>&1; then
+            echo "::error::$TAG already has a GitHub Release: a release is never overwritten"
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/tags/${{ needs.release.outputs.tag }}
+          ref: refs/tags/${{ env.TAG }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -164,11 +193,22 @@ jobs:
           go run ./internal/release manifest --suite "$TAG" --dist "$RUNNER_TEMP/dist" > "$RUNNER_TEMP/manifest.json"
           cat "$RUNNER_TEMP/manifest.json"
 
-      # The release notes are the annotated tag's message; gh refuses a tag that is not on origin or a release that exists.
+      # The notes are the annotated tag's message, fetched again because a checkout may keep only a lightweight tag.
+      # gh refuses --notes-from-tag together with --repo, so the notes go through a file.
+      - name: Release notes from the tag
+        run: |
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          if [ "$(git cat-file -t "refs/tags/$TAG")" != tag ]; then
+            echo "::error::$TAG is not an annotated tag: it has no notes"
+            exit 1
+          fi
+          git tag --list --format='%(contents)' "$TAG" > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+
+      # --verify-tag refuses a tag that is not on origin; gh also refuses a Release that already exists.
       - name: Publish the GitHub Release
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
-          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
-          gh release create "$TAG" "$RUNNER_TEMP"/dist/* "$RUNNER_TEMP/manifest.json" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --notes-from-tag --title "agent-factory-tooling $TAG"
+          gh release create "$TAG" "$RUNNER_TEMP"/dist/* "$RUNNER_TEMP/manifest.json" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --notes-file "$RUNNER_TEMP/notes.md" --title "agent-factory-tooling $TAG"
