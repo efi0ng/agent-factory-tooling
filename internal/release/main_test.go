@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/efi0ng/agent-factory-tooling/internal/manifest"
@@ -105,5 +106,35 @@ func TestTheManifestNamesEachToolsVersionSourceHashAndBinaries(t *testing.T) {
 	os.Remove(filepath.Join(dist, "map-check-darwin-arm64"))
 	if err := writeManifest(root, "v0.20261128.0", dist, &out); err == nil {
 		t.Error("a manifest was written with a binary missing")
+	}
+}
+
+func TestReadToolsRefusesAMissingOrMalformedVersionGo(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "cmd/alpha/main.go"), "package main\n")
+	if _, err := readTools(root); err == nil || !os.IsNotExist(err) {
+		t.Errorf("a missing version.go: %v", err)
+	}
+	write(t, filepath.Join(root, "cmd/alpha/version.go"), "package main\n\nconst Version = 1\n")
+	if _, err := readTools(root); err == nil || !strings.Contains(err.Error(), "cmd/alpha/version.go must hold exactly one") {
+		t.Errorf("a malformed Version constant: %v", err)
+	}
+	write(t, filepath.Join(root, "cmd/alpha/version.go"), "package main\n\nconst Version = \"1.0.0\"\n")
+	if tools, err := readTools(root); err != nil || tools["alpha"] != (Tool{"1.0.0", ""}) {
+		t.Errorf("no CHANGELOG.md reads as empty: %+v, %v", tools, err)
+	}
+}
+
+func TestOnlyMarkdownFilesDirectlyUnderChangesToolAreChangeFiles(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"changes/alpha/a.md", "changes/readme.md", "changes/alpha/deep/b.md", "changes/alpha/notes.txt"} {
+		write(t, filepath.Join(root, name), "PATCH\nx\n")
+	}
+	changes, err := readChanges(root)
+	if err != nil || len(changes) != 1 || len(changes["alpha"]) != 1 || changes["alpha"][0].Name != "a.md" {
+		t.Errorf("got %+v, %v", changes, err)
+	}
+	if changes, err := readChanges(t.TempDir()); err != nil || len(changes) != 0 {
+		t.Errorf("no changes folder: %+v, %v", changes, err)
 	}
 }

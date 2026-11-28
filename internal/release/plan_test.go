@@ -82,6 +82,16 @@ func TestPlanRaisesByTheLargestBumpJoinsTheNotesAndLeavesOtherToolsAlone(t *test
 	}
 }
 
+func TestPlanWithNoChangeFilesWaitingReleasesNothing(t *testing.T) {
+	tools := map[string]Tool{"alpha": {"1.0.0", "# alpha changelog\n"}}
+	for _, changes := range []map[string][]Change{nil, {}} {
+		release, err := Plan(tools, changes, "20261128", nil)
+		if release != nil || err == nil || !strings.Contains(err.Error(), "nothing to release") {
+			t.Errorf("%v: got %+v, %v", changes, release, err)
+		}
+	}
+}
+
 func TestPlanRefuses(t *testing.T) {
 	tools := map[string]Tool{"alpha": {"1.0.0", "# alpha changelog\n\n## 2.0.0\n\nx\n"}}
 	for name, c := range map[string]struct {
