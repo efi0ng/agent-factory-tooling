@@ -1,0 +1,174 @@
+name: Release
+
+# A push to main with change files under changes/ makes a release: the release commit and tag go straight to main as
+# the release App (the ruleset's only bypass), then the binaries are built from the tag and published. The release
+# commit's own push runs this again and finds no change files. The logic is internal/release; this is the sequence.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  pending:
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.look.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: look
+        run: |
+          if ls changes/*/*.md >/dev/null 2>&1; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "No change files: nothing to release."
+          fi
+
+  release:
+    needs: pending
+    if: needs.pending.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.prepare.outputs.tag }}
+    env:
+      GITLEAKS_VERSION: 8.30.1
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+          permission-contents: write
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # every tag, to number today's release
+          token: ${{ steps.app.outputs.token }}
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Commit as the release App's bot user
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          id=$(gh api "/users/${SLUG}%5Bbot%5D" --jq .id)
+          git config user.name "${SLUG}[bot]"
+          git config user.email "${id}+${SLUG}[bot]@users.noreply.github.com"
+
+      - name: Raise the versions, write the changelogs, commit and tag
+        id: prepare
+        run: |
+          tag=$(go run ./internal/release prepare --date "$(date -u +%Y%m%d)" \
+            --message "$RUNNER_TEMP/message" --tag-message "$RUNNER_TEMP/tag-message")
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            echo "::error::$tag already exists on origin: a release is never overwritten"
+            exit 1
+          fi
+          git add -A cmd changes
+          git commit -q -F "$RUNNER_TEMP/message"
+          git tag -a "$tag" -F "$RUNNER_TEMP/tag-message"
+          git show --stat HEAD
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Install gitleaks
+        run: sh .github/scripts/install-gitleaks.sh
+
+      - name: Secret scan of the release commit
+        run: gitleaks git --log-opts="-1 HEAD" --redact --no-banner --verbose .
+
+      - name: Denylist scan of the release commit and tag
+        env:
+          DENYLIST: ${{ secrets.DENYLIST }}
+          TAG: ${{ steps.prepare.outputs.tag }}
+        run: |
+          git show --format='%an <%ae>%n%cn <%ce>%n%B' HEAD > "$RUNNER_TEMP/commit"
+          git cat-file -p "refs/tags/$TAG" > "$RUNNER_TEMP/tag"
+          git ls-files > "$RUNNER_TEMP/names"
+          sh .github/scripts/denylist-scan.sh --required "$RUNNER_TEMP/commit" "$RUNNER_TEMP/tag" "$RUNNER_TEMP/names"
+
+      # One atomic push: if main moved meanwhile both are refused and the change files stay on main for the next run.
+      - name: Push the release commit and tag
+        env:
+          TAG: ${{ steps.prepare.outputs.tag }}
+        run: git push --atomic origin HEAD:refs/heads/main "refs/tags/$TAG"
+
+  publish:
+    needs: release
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+          permission-contents: write
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.release.outputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # Outside the checkout: an untracked file in it would stamp the binaries "modified" instead of with the tag.
+      - name: Build
+        run: go run ./internal/release build --dist "$RUNNER_TEMP/dist"
+
+      - name: The binaries carry the tag as the suite version
+        run: |
+          for binary in "$RUNNER_TEMP"/dist/*-linux-amd64; do
+            line=$("$binary" --version)
+            echo "$line"
+            case $line in
+              *"(agent-factory-tooling $TAG)") ;;
+              *) echo "::error::$(basename "$binary") does not report $TAG"; exit 1 ;;
+            esac
+          done
+
+      # A second build with an empty build cache; a difference is reported for the owner, not a reason to stop.
+      - name: Reproducibility
+        run: |
+          GOCACHE="$RUNNER_TEMP/fresh-cache" go run ./internal/release build --dist "$RUNNER_TEMP/again"
+          (cd "$RUNNER_TEMP/dist" && sha256sum -- *) | tee "$RUNNER_TEMP/first.sha256"
+          if (cd "$RUNNER_TEMP/again" && sha256sum --check --quiet "$RUNNER_TEMP/first.sha256"); then
+            echo "reproducible: a second build from scratch gave the same sha256 for every binary"
+          else
+            echo "::warning::a second build from scratch differs from the first (above)"
+          fi
+
+      - name: Denylist scan of the binaries
+        env:
+          DENYLIST: ${{ secrets.DENYLIST }}
+        run: sh .github/scripts/denylist-scan.sh --required "$RUNNER_TEMP"/dist/*
+
+      - name: Manifest
+        run: |
+          go run ./internal/release manifest --suite "$TAG" --dist "$RUNNER_TEMP/dist" > "$RUNNER_TEMP/manifest.json"
+          cat "$RUNNER_TEMP/manifest.json"
+
+      # The release notes are the annotated tag's message; gh refuses a tag that is not on origin or a release that exists.
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          gh release create "$TAG" "$RUNNER_TEMP"/dist/* "$RUNNER_TEMP/manifest.json" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --notes-from-tag --title "agent-factory-tooling $TAG"
