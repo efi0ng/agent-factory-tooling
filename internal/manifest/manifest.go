@@ -1,5 +1,5 @@
-// Package manifest is the shape of manifest.json, the asset every release carries. The release job writes it and the
-// internal/sourcehash gives for the tool at the release.
+// Package manifest is the shape of manifest.json, the asset every release carries, written by the release job.
+// SourceSHA256 is the hash internal/sourcehash gives the tool at the release.
 package manifest
 
 import (
