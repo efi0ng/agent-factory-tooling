@@ -1,0 +1,6 @@
+#!/bin/sh
+# Refuses a commit message that contains a denylist term.
+. "$(dirname "$0")/aft-common.sh"
+
+grep -v '^#' "$1" >"$AFT_TMP/msg"
+check_text "commit message" "$AFT_TMP/msg"

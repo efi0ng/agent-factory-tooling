@@ -1,0 +1,22 @@
+#!/bin/sh
+# Refuses a commit with a secret, a denylist term (in a file name or content), or a non-noreply identity.
+. "$(dirname "$0")/aft-common.sh"
+
+check_ident author "$(git var GIT_AUTHOR_IDENT)"
+check_ident committer "$(git var GIT_COMMITTER_IDENT)"
+
+command -v gitleaks >/dev/null 2>&1 || die "gitleaks is not installed"
+if ! gitleaks git --staged --redact --no-banner --log-level error \
+	--report-format json --report-path "$AFT_TMP/leaks.json" >/dev/null 2>&1; then
+	[ -s "$AFT_TMP/leaks.json" ] || die "gitleaks failed to run"
+	grep -o '"\(RuleID\|File\)": *"[^"]*"' "$AFT_TMP/leaks.json" | sed 's/^/aft hook: gitleaks /' >&2
+	die "gitleaks found a secret"
+fi
+
+git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMR >"$AFT_TMP/names"
+while IFS= read -r name; do
+	printf '%s\n' "$name" >"$AFT_TMP/name"
+	check_text "file name '$name'" "$AFT_TMP/name"
+	git show ":$name" >"$AFT_TMP/blob"
+	check_text "staged file '$name'" "$AFT_TMP/blob"
+done <"$AFT_TMP/names"
