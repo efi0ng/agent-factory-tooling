@@ -1,5 +1,5 @@
 // Package manifest is the shape of manifest.json, the asset every release carries. The release job writes it and the
-// change-file check reads it; only SourceSHA256 is read by the check.
+// internal/sourcehash gives for the tool at the release.
 package manifest
 
 import (

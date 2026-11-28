@@ -1,39 +1,34 @@
 // changecheck fails a pull request that changes a tool's source without adding a change file for it.
 //
-// For each tool (a folder under cmd/) it hashes the tool's source (internal/sourcehash) and compares the result
-// with the source_sha256 in the latest release's manifest.json. A tool whose hash differs, or that the release does
-// not list, or any tool when there is no release yet, needs a file changes/<tool>/<name>.md added by the pull request.
+// For each tool (a folder under cmd/) it hashes the tool's source (internal/sourcehash) at the merge-base of the base
+// ref and HEAD, and at HEAD. A tool whose hash differs, or that did not exist at the merge-base, needs a file
+// changes/<tool>/<name>.md added by the pull request. A change to a package several tools import changes every one of
+// their hashes, so each is named.
 //
-//	go run ./internal/changecheck --repo OWNER/NAME --base origin/main
+//	go run ./internal/changecheck --base origin/main
 package main
 
 import (
-	"encoding/json"
 	"flag"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/manifest"
 	"github.com/efi0ng/agent-factory-tooling/internal/sourcehash"
 )
 
 func main() {
 	root := flag.String("root", ".", "repository root")
-	repo := flag.String("repo", os.Getenv("GITHUB_REPOSITORY"), "OWNER/NAME, whose latest release is compared with")
 	base := flag.String("base", "", "the ref the pull request is compared with, e.g. origin/main")
 	flag.Parse()
-	if *repo == "" || *base == "" {
-		fmt.Fprintln(os.Stderr, "usage: changecheck --repo OWNER/NAME --base REF [--root DIR]")
+	if *base == "" {
+		fmt.Fprintln(os.Stderr, "usage: changecheck --base REF [--root DIR]")
 		os.Exit(2)
 	}
-	problems, err := run(*root, *repo, *base)
+	problems, err := run(*root, *base)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "changecheck:", err)
 		os.Exit(2)
@@ -47,35 +42,67 @@ func main() {
 	}
 }
 
-// run gathers the facts at the edge (disk, git, the network) and decides.
-func run(root, repo, base string) ([]string, error) {
-	root, err := filepath.Abs(root)
+func git(root string, args ...string) (string, error) {
+	out, err := exec.Command("git", append([]string{"-C", root}, args...)...).Output()
 	if err != nil {
-		return nil, err
+		return "", fmt.Errorf("git %s failed: %w", strings.Join(args, " "), err)
 	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// toolHashes is the source hash of every tool under cmd/ in the checkout at root.
+func toolHashes(root string) (map[string]string, error) {
 	entries, err := os.ReadDir(filepath.Join(root, "cmd"))
+	if os.IsNotExist(err) {
+		return map[string]string{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	var tools []string
 	hashes := map[string]string{}
 	for _, entry := range entries {
 		if entry.IsDir() {
-			tools = append(tools, entry.Name())
 			if hashes[entry.Name()], err = sourcehash.Tool(root, entry.Name()); err != nil {
 				return nil, err
 			}
 		}
 	}
-	diff, err := exec.Command("git", "-C", root, "diff", "--name-only", "--diff-filter=A", base+"...HEAD").Output()
-	if err != nil {
-		return nil, fmt.Errorf("git diff against %s failed: %w", base, err)
-	}
-	latest, err := latestManifest(&http.Client{Timeout: 30 * time.Second}, "https://api.github.com", repo, os.Getenv("GITHUB_TOKEN"))
+	return hashes, nil
+}
+
+// run gathers the facts at the edge (disk and git) and decides.
+func run(root, base string) ([]string, error) {
+	root, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
 	}
-	return decide(tools, hashes, addedChangeFiles(strings.Split(string(diff), "\n")), latest), nil
+	mergeBase, err := git(root, "merge-base", base, "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	head, err := toolHashes(root)
+	if err != nil {
+		return nil, err
+	}
+	scratch, err := os.MkdirTemp("", "changecheck-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(scratch)
+	checkout := filepath.Join(scratch, "base")
+	if _, err := git(root, "worktree", "add", "--detach", checkout, mergeBase); err != nil {
+		return nil, err
+	}
+	defer git(root, "worktree", "remove", "--force", checkout)
+	before, err := toolHashes(checkout)
+	if err != nil {
+		return nil, err
+	}
+	added, err := git(root, "diff", "--name-only", "--diff-filter=A", base+"...HEAD")
+	if err != nil {
+		return nil, err
+	}
+	return decide(head, before, addedChangeFiles(strings.Split(added, "\n"))), nil
 }
 
 // addedChangeFiles are the tools that have a new file changes/<tool>/<name>.md among the added files.
@@ -90,88 +117,26 @@ func addedChangeFiles(added []string) map[string]bool {
 	return tools
 }
 
-// decide names each tool that needs a change file and has none. latest is nil when there is no release yet.
-func decide(tools []string, hashes map[string]string, added map[string]bool, latest *manifest.Manifest) []string {
-	sorted := append([]string(nil), tools...)
-	sort.Strings(sorted)
+// decide names each tool that needs a change file and has none. head and before are source hashes by tool; a tool
+// missing from before is new.
+func decide(head, before map[string]string, added map[string]bool) []string {
+	tools := make([]string, 0, len(head))
+	for tool := range head {
+		tools = append(tools, tool)
+	}
+	sort.Strings(tools)
 	problems := []string{}
-	for _, tool := range sorted {
+	for _, tool := range tools {
 		if added[tool] {
 			continue
 		}
-		released, listed := manifest.Tool{}, false
-		if latest != nil {
-			released, listed = latest.Tools[tool]
-		}
+		old, existed := before[tool]
 		switch {
-		case latest == nil:
-			problems = append(problems, fmt.Sprintf("%s: there is no release yet, so changes/%s/<name>.md must be added", tool, tool))
-		case !listed:
-			problems = append(problems, fmt.Sprintf("%s: release %s does not list it, so changes/%s/<name>.md must be added", tool, latest.Suite, tool))
-		case released.SourceSHA256 != hashes[tool]:
-			problems = append(problems, fmt.Sprintf("%s: its source changed since release %s, so changes/%s/<name>.md must be added", tool, latest.Suite, tool))
+		case !existed:
+			problems = append(problems, fmt.Sprintf("%s: it is new, so changes/%s/<name>.md must be added", tool, tool))
+		case old != head[tool]:
+			problems = append(problems, fmt.Sprintf("%s: its source changed in this pull request, so changes/%s/<name>.md must be added", tool, tool))
 		}
 	}
 	return problems
-}
-
-// latestManifest is the manifest.json of the repository's latest release, or nil when it has no release.
-// token (optional) only raises GitHub's rate limit.
-func latestManifest(client *http.Client, api, repo, token string) (*manifest.Manifest, error) {
-	reply, err := get(client, api+"/repos/"+repo+"/releases/latest", token)
-	if err != nil {
-		return nil, err
-	}
-	defer reply.Body.Close()
-	if reply.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if reply.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("latest release of %s: HTTP %d", repo, reply.StatusCode)
-	}
-	var release struct {
-		TagName string `json:"tag_name"`
-		Assets  []struct {
-			Name string `json:"name"`
-			URL  string `json:"browser_download_url"`
-		} `json:"assets"`
-	}
-	if err := json.NewDecoder(reply.Body).Decode(&release); err != nil {
-		return nil, err
-	}
-	for _, asset := range release.Assets {
-		if asset.Name != "manifest.json" {
-			continue
-		}
-		file, err := get(client, asset.URL, "")
-		if err != nil {
-			return nil, err
-		}
-		defer file.Body.Close()
-		if file.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("manifest.json of %s: HTTP %d", release.TagName, file.StatusCode)
-		}
-		return readManifest(file.Body)
-	}
-	return nil, fmt.Errorf("release %s has no manifest.json asset", release.TagName)
-}
-
-func readManifest(r io.Reader) (*manifest.Manifest, error) {
-	m, err := manifest.Read(r)
-	if err != nil {
-		return nil, fmt.Errorf("manifest.json: %w", err)
-	}
-	return m, nil
-}
-
-func get(client *http.Client, url, token string) (*http.Response, error) {
-	request, err := http.NewRequest(http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	request.Header.Set("Accept", "application/vnd.github+json")
-	if token != "" {
-		request.Header.Set("Authorization", "Bearer "+token)
-	}
-	return client.Do(request)
 }

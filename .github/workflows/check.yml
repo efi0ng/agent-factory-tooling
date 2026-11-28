@@ -45,12 +45,10 @@ jobs:
             GOOS=${target%/*} GOARCH=${target#*/} go build -trimpath ./...
           done
 
-      # A tool whose source differs from the latest release needs a new changes/<tool>/<name>.md in the pull request.
+      # A tool whose source differs from the pull request's merge-base needs a new changes/<tool>/<name>.md.
       - name: Change files
         if: github.event_name == 'pull_request'
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: go run ./internal/changecheck --repo "$GITHUB_REPOSITORY" --base "origin/${{ github.base_ref }}"
+        run: go run ./internal/changecheck --base "origin/${{ github.base_ref }}"
 
       - name: Hook tests
         run: sh test/hooks_test.sh
