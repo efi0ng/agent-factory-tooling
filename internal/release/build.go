@@ -75,6 +75,10 @@ func writeManifest(root, suite, dist string, w io.Writer) error {
 	if suite == "" || dist == "" {
 		return fmt.Errorf("manifest needs --suite and --dist")
 	}
+	root, err := filepath.Abs(root) // sourcehash takes package paths relative to it
+	if err != nil {
+		return err
+	}
 	tools, err := readTools(root)
 	if err != nil {
 		return err

@@ -71,10 +71,7 @@ func TestPrepareWritesTheVersionAndChangelogDeletesTheChangeFilesAndNumbersTheTa
 }
 
 func TestTheManifestNamesEachToolsVersionSourceHashAndBinaries(t *testing.T) {
-	root, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := "../.." // relative, as the workflow passes it
 	dist := t.TempDir()
 	tools, err := readTools(root)
 	if err != nil {
@@ -97,7 +94,8 @@ func TestTheManifestNamesEachToolsVersionSourceHashAndBinaries(t *testing.T) {
 	if m.Suite != "v0.20261128.0" || !ok || len(m.Tools) != len(tools) || tool.Version != tools["map-check"].Version {
 		t.Fatalf("got %+v", m)
 	}
-	if want, _ := sourcehash.Tool(root, "map-check"); tool.SourceSHA256 != want {
+	abs, _ := filepath.Abs(root)
+	if want, err := sourcehash.Tool(abs, "map-check"); err != nil || tool.SourceSHA256 != want {
 		t.Errorf("source hash %s, want %s", tool.SourceSHA256, want)
 	}
 	sum, _ := fileSHA256(filepath.Join(dist, "map-check-linux-amd64"))

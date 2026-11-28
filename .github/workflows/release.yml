@@ -79,7 +79,7 @@ jobs:
           fi
           git add -A cmd changes
           git commit -q -F "$RUNNER_TEMP/message"
-          git tag -a "$tag" -F "$RUNNER_TEMP/tag-message"
+          git tag -a --cleanup=whitespace "$tag" -F "$RUNNER_TEMP/tag-message" # keep its "## tool version" headings
           git show --stat HEAD
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
