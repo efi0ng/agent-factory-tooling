@@ -33,9 +33,17 @@ func equal(a, b []string) bool {
 	return true
 }
 
-// badCommits are the hashes git does not know as commits (one cat-file call for all).
-func badCommits(root string, hashes []string) (map[string]bool, error) {
-	bad := map[string]bool{}
+const (
+	notACommit    = "is not a commit"
+	notOnBranch   = "is not on this branch (not an ancestor of HEAD)"
+	gitRunFailure = "cannot run git: %w"
+)
+
+// unacceptableCommits maps each hash that cannot be a card's verified commit to why: git does not know it as a
+// commit, or it is not HEAD or an ancestor of it (e.g. amended or rebased away). Two git calls for all hashes:
+// cat-file resolves them to full ids, rev-list HEAD lists the ids on this branch.
+func unacceptableCommits(root string, hashes []string) (map[string]string, error) {
+	bad := map[string]string{}
 	if len(hashes) == 0 {
 		return bad, nil
 	}
@@ -47,12 +55,32 @@ func badCommits(root string, hashes []string) (map[string]bool, error) {
 	cmd.Stdin = strings.NewReader(input.String())
 	out, err := cmd.Output()
 	if _, isExit := err.(*exec.ExitError); err != nil && !isExit {
-		return nil, fmt.Errorf("cannot run git: %w", err)
+		return nil, fmt.Errorf(gitRunFailure, err)
 	}
 	lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+	ids := map[string]string{}
 	for i, hash := range hashes {
 		if i >= len(lines) || !strings.Contains(lines[i], " commit ") {
-			bad[hash] = true
+			bad[hash] = notACommit
+			continue
+		}
+		ids[hash] = strings.Fields(lines[i])[0]
+	}
+	if len(ids) == 0 {
+		return bad, nil
+	}
+	// A failing rev-list (no HEAD yet) leaves the set empty: nothing is on the branch.
+	history, err := exec.Command("git", "-C", root, "rev-list", "HEAD").Output()
+	if _, isExit := err.(*exec.ExitError); err != nil && !isExit {
+		return nil, fmt.Errorf(gitRunFailure, err)
+	}
+	onBranch := map[string]bool{}
+	for _, id := range strings.Fields(string(history)) {
+		onBranch[id] = true
+	}
+	for hash, id := range ids {
+		if !onBranch[id] {
+			bad[hash] = notOnBranch
 		}
 	}
 	return bad, nil
@@ -115,13 +143,13 @@ func cardProblems(root string, cards []Card, indexed map[string]bool) ([]string,
 		sorted = append(sorted, hash)
 	}
 	sort.Strings(sorted)
-	bad, err := badCommits(root, sorted)
+	bad, err := unacceptableCommits(root, sorted)
 	if err != nil {
 		return nil, err
 	}
 	for _, card := range cards {
-		if card.Verified != "" && bad[card.Verified] {
-			problems = append(problems, fmt.Sprintf("%s: verified %s is not a commit", card.Name, card.Verified))
+		if why, refused := bad[card.Verified]; card.Verified != "" && refused {
+			problems = append(problems, fmt.Sprintf("%s: verified %s %s", card.Name, card.Verified, why))
 		}
 	}
 	return problems, nil
