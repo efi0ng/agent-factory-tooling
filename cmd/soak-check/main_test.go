@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"os/exec"
+	"runtime/debug"
 	"strings"
 	"testing"
 )
@@ -134,5 +135,54 @@ func TestMissingRecordsRefIsAUsageErrorSaidInWords(t *testing.T) {
 	code, _, errs := h.run()
 	if code != 2 || !strings.Contains(errs, `the records ref "refs/records" does not exist here`) {
 		t.Fatalf("code %d, stderr %q", code, errs)
+	}
+}
+
+func TestVersionFlagPrintsToolAndSuiteVersion(t *testing.T) {
+	var out, errs bytes.Buffer
+	code := run([]string{"--version"}, &out, &errs)
+	if code != 0 || !strings.HasPrefix(out.String(), "soak-check v"+Version+" (agent-factory-tooling ") ||
+		!strings.HasSuffix(out.String(), ")\n") {
+		t.Errorf("version: %d %q", code, out.String())
+	}
+}
+
+func TestTheSuiteVersionIsTheBuildInfoMainVersionOrDevel(t *testing.T) {
+	for _, c := range []struct {
+		info *debug.BuildInfo
+		ok   bool
+		want string
+	}{
+		{&debug.BuildInfo{Main: debug.Module{Version: "v0.20261128.0"}}, true, "v0.20261128.0"},
+		{&debug.BuildInfo{Main: debug.Module{Version: "(devel)"}}, true, "(devel)"},
+		{&debug.BuildInfo{}, true, "(devel)"},
+		{nil, false, "(devel)"},
+	} {
+		if got := suiteVersion(c.info, c.ok); got != c.want {
+			t.Errorf("%+v: got %q, want %q", c.info, got, c.want)
+		}
+	}
+}
+
+// Every refusal below happens before git is read, so none needs a repository.
+func TestUsageAndPatternErrorsExitTwoSaidInWords(t *testing.T) {
+	full := []string{"--base", "b", "--records", "r", "--glob", "g/*.json", "--path", "ci/"}
+	for _, c := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"no base", []string{"--records", "r", "--glob", "g", "--path", "p"}, "usage: soak-check"},
+		{"no path", []string{"--base", "b", "--records", "r", "--glob", "g"}, "usage: soak-check"},
+		{"unknown flag", []string{"--nope"}, "flag provided but not defined"},
+		{"where without equals", append([]string{"--where", "branch"}, full...), "--where wants KEY=VALUE, got branch"},
+		{"where without key", append([]string{"--where", "=x"}, full...), "--where wants KEY=VALUE, got =x"},
+		{"malformed path glob", append([]string{"--path", "ci/[a"}, full...), `bad pattern "ci/[a"`},
+		{"malformed records glob", []string{"--base", "b", "--records", "r", "--glob", "[", "--path", "p"}, `bad pattern "["`},
+	} {
+		var out, errs bytes.Buffer
+		if code := run(c.args, &out, &errs); code != 2 || !strings.Contains(errs.String(), c.want) {
+			t.Errorf("%s: code %d, stderr %q, want %q", c.name, code, errs.String(), c.want)
+		}
 	}
 }
