@@ -1,1 +1,5 @@
 # pod-check changelog
+
+## 0.1.0
+
+First release: `pod-check reading [--max-workers N]` measures how busy the host of a rented machine is and prints one JSON line: `host_cpus`, `load`, `free`, `workers`, `single_s`, `parallel_s`, `slowdown`. It only measures; the caller decides what is too busy. A static binary that needs nothing installed on the machine. Linux only (it reads `/proc` and the cgroup); elsewhere it exits 1 saying it cannot read the machine.
