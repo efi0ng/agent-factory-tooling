@@ -131,6 +131,26 @@ func TestFrontMatterSectionsLinksPathsAndTheVerifiedCommitAreChecked(t *testing.
 	}
 }
 
+func TestAVerifiedCommitOffHeadsHistoryIsRefusedAndAnAncestorOrHeadPasses(t *testing.T) {
+	root, first := soundMap(t)
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-q", "-m", "cards")
+	head := git(t, root, "rev-parse", "HEAD")
+	// A commit that exists but is on no branch: the old head, amended away.
+	git(t, root, "commit", "-q", "--amend", "-m", "cards, amended")
+	amendedAway := head
+	write(t, root, "docs/map/alpha.md", cardText([]string{"tools/alpha.py", "app"}, first, ""))
+	write(t, root, "docs/map/beta.md", cardText([]string{"lib/work.py"}, git(t, root, "rev-parse", "HEAD"), ""))
+	if found := problems(t, root); len(found) != 0 {
+		t.Fatalf("ancestor and HEAD itself: %v", found)
+	}
+	write(t, root, "docs/map/beta.md", cardText([]string{"lib/work.py"}, amendedAway, ""))
+	want := []string{"beta.md: verified " + amendedAway + " is not on this branch (not an ancestor of HEAD)"}
+	if found := problems(t, root); !reflect.DeepEqual(found, want) {
+		t.Fatalf("got %q", found)
+	}
+}
+
 func TestAMissingVerifiedLineIsFoundAndRemovedAndReadmeAreNotCards(t *testing.T) {
 	root, head := soundMap(t)
 	write(t, root, "docs/map/removed.md", "not a card\n")
