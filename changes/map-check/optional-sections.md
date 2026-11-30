@@ -1,0 +1,8 @@
+MINOR
+map-check: optional card sections, switched on per repository, and a check for empty sections.
+
+- `docs/map/map.toml` is new and optional. Its one key is `sections = ["quality"]` (double-quoted names; `#` comments, blank lines and CRLF are allowed). No file, an empty file or `sections = []` means no optional sections, so existing maps behave as before.
+- The first optional section is `Quality`. Switched on, every card must have the seven sections and then `## Quality`, after `## Removed`, whatever the order in `map.toml`. Off, a card with `## Quality` fails with the usual "has the sections ..." message.
+- A bad `map.toml` is a `check` problem (exit 1): `map.toml: unknown section "<name>"`, `map.toml: section "<name>" appears twice`, `map.toml: unknown key "<key>"` or `map.toml: line <n> is not sections = [...]`. `cards --json` and `coupling` ignore the file.
+- No section may be empty on any card, whatever the switch: blank lines and HTML comments count as empty, any other line (a `###` sub-heading included) is content. Message: `<card>: section <name> is empty`. A map with an empty section now fails `check`; fill it or take it out of the card.
+- Other messages, exit codes, the `map: N problem(s)` line and the `cards --json` fields are unchanged.

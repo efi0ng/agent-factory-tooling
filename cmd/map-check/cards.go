@@ -23,6 +23,7 @@ var (
 	pathsRe    = regexp.MustCompile(`(?m)^paths:[ \t]*\n((?:[ \t]+-[^\n]*(?:\n|$))*)`)
 	pathItemRe = regexp.MustCompile(`(?m)^[ \t]+-\s+(\S.*?)\s*$`)
 	headingRe  = regexp.MustCompile(`(?m)^## (.+?)\s*$`)
+	commentRe  = regexp.MustCompile(`(?s)<!--.*?-->`)
 	markerRe   = regexp.MustCompile(`^(<{7}|>{7}|\|{7})( |$)`)
 )
 
@@ -34,6 +35,8 @@ type Card struct {
 	Paths          []string `json:"paths"`
 	Verified       string   `json:"verified"` // "" when missing
 	Sections       []string `json:"sections"` // the "## " headings, in order
+
+	empty []string // the sections with nothing in them
 }
 
 // Links are the relative links to other map files (no web links, no anchors).
@@ -102,7 +105,24 @@ func parseCard(name, text string) Card {
 		card.Paths = findAll(pathItemRe, m[1])
 	}
 	card.Sections = findAll(headingRe, body)
+	card.empty = emptySections(body)
 	return card
+}
+
+// emptySections names the sections whose text is only blank lines and HTML comments.
+func emptySections(body string) []string {
+	found := []string{}
+	heads := headingRe.FindAllStringSubmatchIndex(body, -1)
+	for i, head := range heads {
+		end := len(body)
+		if i+1 < len(heads) {
+			end = heads[i+1][0]
+		}
+		if strings.TrimSpace(commentRe.ReplaceAllString(body[head[1]:end], "")) == "" {
+			found = append(found, body[head[2]:head[3]])
+		}
+	}
+	return found
 }
 
 // readText reads a file with newlines normalised to LF.
