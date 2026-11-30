@@ -16,10 +16,10 @@ func TestUsableCPUsPrefersQuotaRoundedUp(t *testing.T) {
 		affinity int
 		want     int
 	}{
-		{"150000 100000", 8, 2},  // 1.5 CPUs round up
+		{"150000 100000", 8, 2}, // 1.5 CPUs round up
 		{"200000 100000", 8, 2},
-		{"50000 100000", 8, 1},   // never below one
-		{"800000 100000", 4, 4},  // a quota above the affinity changes nothing
+		{"50000 100000", 8, 1},  // never below one
+		{"800000 100000", 4, 4}, // a quota above the affinity changes nothing
 		{"max 100000", 6, 6},
 		{"", 3, 3}, // no cgroup file
 	}
