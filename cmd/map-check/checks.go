@@ -88,7 +88,7 @@ func unacceptableCommits(root string, hashes []string) (map[string]string, error
 
 // cardProblems: index and card shape. Every card indexed, every index link a card, front matter, sections,
 // paths, links, verified.
-func cardProblems(root string, cards []Card, indexed map[string]bool) ([]string, error) {
+func cardProblems(root string, cards []Card, indexed map[string]bool, want []string) ([]string, error) {
 	folder := filepath.Join(root, mapDir)
 	problems := []string{}
 	linked := make([]string, 0, len(indexed))
@@ -113,8 +113,11 @@ func cardProblems(root string, cards []Card, indexed map[string]bool) ([]string,
 			problems = append(problems, fmt.Sprintf("%s has no front matter (paths, verified)", card.Name))
 			continue
 		}
-		if !equal(card.Sections, sections) {
-			problems = append(problems, fmt.Sprintf("%s has the sections %s, not %s", card.Name, pyList(card.Sections), pyList(sections)))
+		if !equal(card.Sections, want) {
+			problems = append(problems, fmt.Sprintf("%s has the sections %s, not %s", card.Name, pyList(card.Sections), pyList(want)))
+		}
+		for _, name := range card.empty {
+			problems = append(problems, fmt.Sprintf("%s: section %s is empty", card.Name, name))
 		}
 		if len(card.Paths) == 0 {
 			problems = append(problems, fmt.Sprintf("%s lists no paths", card.Name))
@@ -164,5 +167,10 @@ func mapProblems(root string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return cardProblems(root, cards, indexed)
+	want, configProblems, err := loadConfig(root)
+	if err != nil {
+		return nil, err
+	}
+	found, err := cardProblems(root, cards, indexed, want)
+	return append(configProblems, found...), err
 }
