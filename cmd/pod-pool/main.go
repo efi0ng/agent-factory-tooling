@@ -1,0 +1,118 @@
+// pod-pool leases rented pods one holder at a time over NATS. `serve` runs the pool service against a broker, `list`
+// reads its pods, and `broker-config` writes the broker's config and logins. Every limit and name comes from a config
+// file the project gives (--config), for example:
+//
+//	prefix = "pool-"        # every pool pod's name starts with it; must end in "-"
+//	max_pods = 2            # most pods at once
+//	lease_minutes = 25      # a lease not renewed within this ends
+//	idle_minutes = 5        # an unleased pod is removed after this, on the pod
+//	backstop_minutes = 15   # the service removes one idle this much longer than that
+//
+//	[broker]
+//	listen = "100.64.0.1:4222"            # broker-config: where the broker binds
+//	store_dir = "/var/lib/pod-pool/js"    # broker-config: JetStream's folder
+//	url = "nats://100.64.0.1:4222"        # serve and list: where to connect
+//	credentials_file = "/etc/pod-pool/pool.json"  # serve and list: the login (broker-config writes it)
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"runtime/debug"
+
+	"github.com/efi0ng/agent-factory-tooling/internal/brokerconf"
+	"github.com/efi0ng/agent-factory-tooling/internal/pool"
+)
+
+// suiteVersion is the agent-factory-tooling version in build info: the release tag in a released or `go install`
+// binary, "(devel)" under `go run`, a pseudo-version for `go build` in a checkout, and "(devel)" when there is none.
+func suiteVersion(info *debug.BuildInfo, ok bool) string {
+	if !ok || info.Main.Version == "" {
+		return "(devel)"
+	}
+	return info.Main.Version
+}
+
+func versionLine() string {
+	info, ok := debug.ReadBuildInfo()
+	return fmt.Sprintf("pod-pool v%s (agent-factory-tooling %s)", Version, suiteVersion(info, ok))
+}
+
+const usage = `usage: pod-pool serve --config F [--credentials F]
+       pod-pool list --config F [--credentials F] [--json]
+       pod-pool broker-config --config F --out DIR
+       pod-pool --version`
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(args []string, out, errs io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(errs, usage)
+		return 2
+	}
+	if args[0] == "--version" {
+		fmt.Fprintln(out, versionLine())
+		return 0
+	}
+	commands := map[string]func([]string, io.Writer, io.Writer) error{"serve": serve, "list": list, "broker-config": brokerConfig}
+	command, ok := commands[args[0]]
+	if !ok {
+		fmt.Fprintf(errs, "pod-pool: unknown command %q\n%s\n", args[0], usage)
+		return 2
+	}
+	if err := command(args[1:], out, errs); err != nil {
+		var bad usageError
+		if errors.As(err, &bad) {
+			fmt.Fprintf(errs, "pod-pool: %v\n%s\n", err, usage)
+			return 2
+		}
+		fmt.Fprintf(errs, "pod-pool: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// usageError is a wrong command line, as opposed to a command that failed.
+type usageError string
+
+func (e usageError) Error() string { return string(e) }
+
+// flagsFor parses a command's flags; --config is always needed.
+func flagsFor(name string, args []string, errs io.Writer, set func(*flag.FlagSet)) (*flag.FlagSet, *string, error) {
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
+	flags.SetOutput(errs)
+	config := flags.String("config", "", "the project's pool file")
+	set(flags)
+	if err := flags.Parse(args); err != nil {
+		return nil, nil, usageError(err.Error())
+	}
+	if *config == "" {
+		return nil, nil, usageError("--config is needed")
+	}
+	return flags, config, nil
+}
+
+func brokerConfig(args []string, out, errs io.Writer) error {
+	var dir *string
+	_, config, err := flagsFor("broker-config", args, errs, func(f *flag.FlagSet) { dir = f.String("out", "", "folder for the config and the logins") })
+	if err != nil {
+		return err
+	}
+	if *dir == "" {
+		return usageError("--out is needed")
+	}
+	cfg, err := pool.LoadConfig(*config)
+	if err != nil {
+		return err
+	}
+	if err := brokerconf.Write(*dir, cfg.Broker, nil); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "wrote %s and the logins %s, %s and %s in %s\n", brokerconf.ConfigFile, brokerconf.PoolCred, brokerconf.AgentCred, brokerconf.MonitorCred, *dir)
+	return nil
+}

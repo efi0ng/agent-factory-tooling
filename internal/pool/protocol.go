@@ -1,0 +1,111 @@
+// Package pool is the pod pool: a service that rents pods from providers, leases them one holder at a time and keeps
+// every pod's cost. It is the only writer of its JetStream key-value bucket; agents and monitors call it by subject.
+package pool
+
+// ProtocolVersion is the version every request carries and every reply names. A request of another version is refused.
+const ProtocolVersion = 1
+
+// The services, one subject each.
+const (
+	SubjectRequest = "pods.request"
+	SubjectRenew   = "pods.renew"
+	SubjectMine    = "pods.mine"
+	SubjectRelease = "pods.release"
+	SubjectList    = "pods.list"
+)
+
+// Bucket is the key-value bucket the pool owns.
+const Bucket = "pool"
+
+// Services are all the subjects the pool serves.
+var Services = []string{SubjectRequest, SubjectRenew, SubjectMine, SubjectRelease, SubjectList}
+
+// Pod statuses in a listing.
+const (
+	StatusStarting = "starting" // being rented
+	StatusRunning  = "running"  // leased
+	StatusIdle     = "idle"     // ready, unleased
+)
+
+// RequestIn is `pods.request`: the reply waits until a pod is granted, or answers "no pod" after WaitS seconds.
+type RequestIn struct {
+	V      int    `json:"v"`
+	Plan   string `json:"plan"`
+	Branch string `json:"branch"`
+	Run    string `json:"run"`
+	WaitS  int    `json:"wait_s"`
+}
+
+// LeaseIn is `pods.renew`, `pods.mine` and `pods.release`: the lease id the grant returned is the only credential.
+type LeaseIn struct {
+	V     int    `json:"v"`
+	Lease string `json:"lease"`
+}
+
+// ListIn is `pods.list`.
+type ListIn struct {
+	V int `json:"v"`
+}
+
+// Reply answers the lease calls. Only a grant carries the lease id.
+type Reply struct {
+	V     int    `json:"v"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+	NoPod bool   `json:"no_pod,omitempty"`
+
+	Lease     string     `json:"lease,omitempty"` // a grant only
+	State     string     `json:"state,omitempty"` // held or released (mine, release)
+	Plan      string     `json:"plan,omitempty"`
+	Branch    string     `json:"branch,omitempty"`
+	Run       string     `json:"run,omitempty"`
+	SinceS    int64      `json:"since_s,omitempty"`
+	ExpiresS  int64      `json:"expires_in_s,omitempty"`
+	Pod       *PodAccess `json:"pod,omitempty"`
+	Cost      *Cost      `json:"cost,omitempty"`
+	PricePerH float64    `json:"cost_per_hour,omitempty"`
+}
+
+// PodAccess is what the holder needs to reach its pod: an address, never a key of any kind.
+type PodAccess struct {
+	Name     string `json:"name"`
+	Provider string `json:"provider"`
+	Address  string `json:"address"`
+	Port     int    `json:"port"`
+	User     string `json:"user"`
+	HostKey  string `json:"host_key"`
+}
+
+// Cost is a lease's: its own time, and the idle time after its release that left the pod idle, in dollars.
+type Cost struct {
+	Own   float64 `json:"own"`
+	Idle  float64 `json:"idle"`
+	Total float64 `json:"total"`
+}
+
+// ListReply is `pods.list`, read by monitors (`pod-pool list --json` prints the same). Box changes with every new box.
+type ListReply struct {
+	Protocol int       `json:"protocol"`
+	Box      string    `json:"box"`
+	Error    string    `json:"error,omitempty"`
+	Pods     []PodView `json:"pods"`
+}
+
+// PodView is one pod in a listing. Leased never carries the lease id.
+type PodView struct {
+	Name        string  `json:"name"`
+	Provider    string  `json:"provider"`
+	Status      string  `json:"status"`
+	AgeS        int64   `json:"age_s"`
+	IdleS       int64   `json:"idle_s"`
+	CostPerHour float64 `json:"cost_per_hour"`
+	Cost        float64 `json:"cost"`
+	Leased      *Leased `json:"leased,omitempty"`
+}
+
+// Leased names who holds a pod.
+type Leased struct {
+	Plan   string `json:"plan"`
+	Branch string `json:"branch"`
+	SinceS int64  `json:"since_s"`
+}

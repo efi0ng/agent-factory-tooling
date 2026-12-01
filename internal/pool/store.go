@@ -1,0 +1,133 @@
+package pool
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/nats-io/nats.go/jetstream"
+)
+
+// pod is a pool pod. It is written to the bucket once rented, so a restart of the service finds it again.
+type pod struct {
+	Name      string    `json:"name"`
+	Provider  string    `json:"provider"`
+	Machine   Machine   `json:"machine"`
+	Started   time.Time `json:"started"`
+	IdleSince time.Time `json:"idle_since"` // zero while leased
+	Lease     string    `json:"lease"`      // hash of the holder's lease id; empty when unleased
+	LastLease string    `json:"last_lease"` // the lease that left it idle: the idle time is charged to it
+
+	ready    bool // rented and reachable; a pod still being rented is in memory only
+	removing bool // being removed: not granted meanwhile
+}
+
+func (p *pod) status() string {
+	switch {
+	case !p.ready:
+		return StatusStarting
+	case p.Lease != "":
+		return StatusRunning
+	}
+	return StatusIdle
+}
+
+// lease is one holder's time on one pod. It is kept under the hash of its id, so the bucket never holds the id itself.
+type lease struct {
+	Plan     string    `json:"plan"`
+	Branch   string    `json:"branch"`
+	Run      string    `json:"run"`
+	Pod      string    `json:"pod"`
+	Granted  time.Time `json:"granted"`
+	Expires  time.Time `json:"expires"`
+	Released time.Time `json:"released"` // zero while held
+	Price    float64   `json:"price"`    // dollars an hour of its pod
+	IdleCost float64   `json:"idle_cost"`
+}
+
+func (l *lease) held() bool { return l.Released.IsZero() }
+
+// The bucket's keys: pod.<name>, lease.<hash> and box.
+const (
+	podPrefix   = "pod."
+	leasePrefix = "lease."
+	boxKey      = "box"
+)
+
+type store struct{ kv jetstream.KeyValue }
+
+func openStore(ctx context.Context, js jetstream.JetStream) (*store, error) {
+	kv, err := js.CreateOrUpdateKeyValue(ctx, jetstream.KeyValueConfig{Bucket: Bucket})
+	if err != nil {
+		return nil, err
+	}
+	return &store{kv}, nil
+}
+
+func (s *store) put(ctx context.Context, key string, v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	_, err = s.kv.Put(ctx, key, data)
+	return err
+}
+
+func (s *store) del(ctx context.Context, key string) error {
+	err := s.kv.Delete(ctx, key)
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return nil
+	}
+	return err
+}
+
+// state is everything the bucket holds.
+type state struct {
+	box    string
+	pods   map[string]*pod
+	leases map[string]*lease
+}
+
+// load reads the bucket; a blank bucket (a new box) gets a new box id from r.
+func (s *store) load(ctx context.Context, r io.Reader) (state, error) {
+	st := state{pods: map[string]*pod{}, leases: map[string]*lease{}}
+	keys, err := s.kv.Keys(ctx)
+	if err != nil && !errors.Is(err, jetstream.ErrNoKeysFound) {
+		return st, err
+	}
+	for _, key := range keys {
+		entry, err := s.kv.Get(ctx, key)
+		if errors.Is(err, jetstream.ErrKeyNotFound) {
+			continue
+		}
+		if err != nil {
+			return st, err
+		}
+		switch {
+		case key == boxKey:
+			st.box = string(entry.Value())
+		case strings.HasPrefix(key, podPrefix):
+			p := &pod{ready: true}
+			if json.Unmarshal(entry.Value(), p) == nil {
+				st.pods[p.Name] = p
+			}
+		case strings.HasPrefix(key, leasePrefix):
+			l := &lease{}
+			if json.Unmarshal(entry.Value(), l) == nil {
+				st.leases[strings.TrimPrefix(key, leasePrefix)] = l
+			}
+		}
+	}
+	if st.box == "" {
+		if st.box, err = randomID(r, 8); err != nil {
+			return st, err
+		}
+		if _, err = s.kv.Put(ctx, boxKey, []byte(st.box)); err != nil {
+			return st, err
+		}
+	}
+	return st, nil
+}

@@ -1,0 +1,147 @@
+package pool
+
+import (
+	"context"
+	"math"
+	"time"
+)
+
+// lookupLocked finds the lease an id names. An unknown id and another holder's are the same answer: no such lease.
+func (p *Pool) lookupLocked(id string) (string, *lease) {
+	hash := hashID(id)
+	return hash, p.leases[hash]
+}
+
+// Renew keeps a held lease for another lease period.
+func (p *Pool) Renew(ctx context.Context, in LeaseIn) Reply {
+	if msg := versionError(in.V); msg != "" {
+		return refuse("%s", msg)
+	}
+	p.mu.Lock()
+	hash, l := p.lookupLocked(in.Lease)
+	if l == nil {
+		p.mu.Unlock()
+		return refuse("no such lease")
+	}
+	if !l.held() {
+		p.mu.Unlock()
+		return refuse("the lease has ended")
+	}
+	pd := p.pods[l.Pod]
+	prov, machine, expires := p.byName[pd.Provider], pd.Machine, p.now().Add(p.cfg.lease())
+	p.mu.Unlock()
+	if err := prov.Mark(ctx, pd.Name, machine, expires); err != nil {
+		p.log.Error("cannot renew a lease marker", "pod", pd.Name, "err", err)
+		return refuse("the lease could not be renewed; try again")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !l.held() {
+		return refuse("the lease has ended")
+	}
+	l.Expires = expires
+	p.saveLease(hash, l)
+	return p.leaseReply(hash, l)
+}
+
+// Mine is what the holder of a lease may see of it, held or ended.
+func (p *Pool) Mine(in LeaseIn) Reply {
+	if msg := versionError(in.V); msg != "" {
+		return refuse("%s", msg)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	hash, l := p.lookupLocked(in.Lease)
+	if l == nil {
+		return refuse("no such lease")
+	}
+	return p.leaseReply(hash, l)
+}
+
+// Release ends a lease: its pod is idle and goes to the next request. Releasing an ended lease only reads it.
+func (p *Pool) Release(ctx context.Context, in LeaseIn) Reply {
+	if msg := versionError(in.V); msg != "" {
+		return refuse("%s", msg)
+	}
+	p.mu.Lock()
+	hash, l := p.lookupLocked(in.Lease)
+	if l == nil {
+		p.mu.Unlock()
+		return refuse("no such lease")
+	}
+	wasHeld := l.held()
+	var pd *pod
+	if wasHeld {
+		pd = p.pods[l.Pod]
+		p.endLeaseLocked(hash, p.now())
+		p.dispatchLocked()
+	}
+	r := p.leaseReply(hash, l)
+	p.mu.Unlock()
+	if wasHeld {
+		p.unmark(ctx, pd)
+	}
+	return r
+}
+
+func (p *Pool) unmark(ctx context.Context, pd *pod) {
+	if err := p.byName[pd.Provider].Unmark(ctx, pd.Name, pd.Machine); err != nil {
+		p.log.Warn("cannot remove a lease marker", "pod", pd.Name, "err", err)
+	}
+}
+
+// endLeaseLocked ends a held lease: the pod it held is idle from now, and that idle time is charged to the lease.
+func (p *Pool) endLeaseLocked(hash string, now time.Time) {
+	l := p.leases[hash]
+	if l == nil || !l.held() {
+		return
+	}
+	l.Released = now
+	p.saveLease(hash, l)
+	if pd := p.pods[l.Pod]; pd != nil && pd.Lease == hash {
+		pd.Lease, pd.IdleSince, pd.LastLease = "", now, hash
+		p.savePod(pd)
+	}
+}
+
+// chargeIdleLocked settles the pod's idle time up to now onto the lease that left it idle.
+func (p *Pool) chargeIdleLocked(pd *pod, now time.Time) {
+	if l := p.leases[pd.LastLease]; l != nil && !pd.IdleSince.IsZero() {
+		l.IdleCost += l.Price * now.Sub(pd.IdleSince).Hours()
+		p.saveLease(pd.LastLease, l)
+	}
+	pd.LastLease = ""
+}
+
+// costLocked is a lease's cost so far: its own time, and the idle time of the pod it left idle that is not yet settled.
+func (p *Pool) costLocked(hash string, l *lease) Cost {
+	now := p.now()
+	end := now
+	if !l.held() {
+		end = l.Released
+	}
+	c := Cost{Own: l.Price * end.Sub(l.Granted).Hours(), Idle: l.IdleCost}
+	if pd := p.pods[l.Pod]; pd != nil && pd.LastLease == hash && !pd.IdleSince.IsZero() {
+		c.Idle += l.Price * now.Sub(pd.IdleSince).Hours()
+	}
+	c.Own, c.Idle = round(c.Own), round(c.Idle)
+	c.Total = round(c.Own + c.Idle)
+	return c
+}
+
+func round(dollars float64) float64 { return math.Round(dollars*1e6) / 1e6 }
+
+// leaseReply is what a holder is told of its lease: its pod only while held, never a key.
+func (p *Pool) leaseReply(hash string, l *lease) Reply {
+	now := p.now()
+	cost := p.costLocked(hash, l)
+	r := Reply{V: ProtocolVersion, OK: true, State: "released", Plan: l.Plan, Branch: l.Branch, Run: l.Run,
+		SinceS: int64(now.Sub(l.Granted).Seconds()), Cost: &cost, PricePerH: l.Price}
+	if l.held() {
+		pd := p.pods[l.Pod]
+		r.State, r.ExpiresS = "held", max(0, int64(l.Expires.Sub(now).Seconds()))
+		r.Pod = &PodAccess{Name: pd.Name, Provider: pd.Provider, Address: pd.Machine.Address, Port: pd.Machine.Port,
+			User: pd.Machine.User, HostKey: pd.Machine.HostKey}
+	}
+	return r
+}
