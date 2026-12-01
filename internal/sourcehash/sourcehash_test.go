@@ -62,7 +62,7 @@ func TestHashDependsOnPathAndContentNotOnTheOrderGiven(t *testing.T) {
 }
 
 // Tool runs the real `go list` on a small module: a change in an imported package changes the hash; one in
-// version.go, a test file or an unrelated tool does not.
+// version.go, a test file or an unrelated tool does not; go.mod and go.sum count.
 func TestToolHashFollowsImportedPackagesAndIgnoresVersionTestsAndOtherTools(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "go.mod", "module example.test/m\n\ngo 1.21\n")
@@ -88,5 +88,15 @@ func TestToolHashFollowsImportedPackagesAndIgnoresVersionTestsAndOtherTools(t *t
 	write(t, root, "internal/b/b.go", "package b\n\nfunc B() { _ = 1 }\n")
 	if after := hash("a"); after == before {
 		t.Error("a change in an imported package did not change the hash")
+	}
+	imported := hash("a")
+	write(t, root, "go.mod", "module example.test/m\n\ngo 1.21\n\n// a dependency bump\n")
+	changedMod := hash("a")
+	if changedMod == imported {
+		t.Error("a change in go.mod did not change the hash")
+	}
+	write(t, root, "go.sum", "example.test/dep v1.0.0 h1:x\n")
+	if hash("a") == changedMod {
+		t.Error("a go.sum did not change the hash")
 	}
 }

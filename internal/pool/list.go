@@ -1,0 +1,33 @@
+package pool
+
+import (
+	"sort"
+	"time"
+)
+
+// List is every pod with its cost and who holds it, for monitors. It never carries a lease id.
+func (p *Pool) List(in ListIn) ListReply {
+	if msg := versionError(in.V); msg != "" {
+		return ListReply{Protocol: ProtocolVersion, Box: p.box, Error: msg, Pods: []PodView{}}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := p.now()
+	out := ListReply{Protocol: ProtocolVersion, Box: p.box, Pods: []PodView{}}
+	for _, pd := range p.pods {
+		price := pd.Machine.PricePerHour
+		v := PodView{Name: pd.Name, Provider: pd.Provider, Status: pd.status(), AgeS: seconds(now.Sub(pd.Started)),
+			CostPerHour: price, Cost: round(price * now.Sub(pd.Started).Hours())}
+		if v.Status == StatusIdle {
+			v.IdleS = seconds(now.Sub(pd.IdleSince))
+		}
+		if l := p.leases[pd.Lease]; l != nil {
+			v.Leased = &Leased{Plan: l.Plan, Branch: l.Branch, SinceS: seconds(now.Sub(l.Granted))}
+		}
+		out.Pods = append(out.Pods, v)
+	}
+	sort.Slice(out.Pods, func(i, j int) bool { return out.Pods[i].Name < out.Pods[j].Name })
+	return out
+}
+
+func seconds(d time.Duration) int64 { return max(0, int64(d.Seconds())) }
