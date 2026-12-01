@@ -25,6 +25,9 @@ import (
 	"strings"
 )
 
+// moduleFiles are the module's dependency files, hashed when present (go.sum is absent without dependencies).
+var moduleFiles = []string{"go.mod", "go.sum"}
+
 // ignored are base names left out of the hash.
 var ignored = map[string]bool{"version.go": true, "CHANGELOG.md": true}
 
@@ -109,6 +112,11 @@ func Tool(root, tool string) (string, error) {
 	files, err := Files(root, &out)
 	if err != nil {
 		return "", err
+	}
+	for _, name := range moduleFiles {
+		if _, err := os.Stat(filepath.Join(root, name)); err == nil {
+			files = append(files, name)
+		}
 	}
 	return Hash(root, files)
 }

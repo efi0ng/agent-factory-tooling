@@ -29,7 +29,12 @@ jobs:
         run: go vet ./...
 
       - name: Test
-        run: go test ./...
+        run: go test -race ./...
+
+      # Known vulnerabilities in the modules and the standard library the tools call; the first third-party
+      # modules arrived with pod-pool.
+      - name: Vulnerability scan
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
 
       - name: Cross-compile
         env:
