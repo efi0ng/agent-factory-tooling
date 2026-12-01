@@ -37,4 +37,22 @@ func TestConfigIsReadAsGivenAndRefusedWhenUnsafe(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	// The rental settings are read the same way: all of them are needed by the commands that rent.
+	const rental = "[rental]\nmax_price_per_hour = 1.1\ncap_hours = 12\nimage = \"img\"\ndisk_gb = 20\nmin_vcpus = 4\nmin_ram_gb = 8\n" +
+		"min_cuda = \"12.8\"\nssh_key_file = \"k\"\npublic_keys = [\"ssh-ed25519 AAAA a\"]\n" +
+		"[[rental.providers]]\nname = \"runpod\"\nkey_env = \"K\"\ncards = [\"c\"]\n"
+	c, err = load(good + rental)
+	if err != nil || c.Rental.Validate() != nil || c.Rental.Providers[0].Cards[0] != "c" {
+		t.Fatalf("%+v, %v", c.Rental, err)
+	}
+	for name, bad := range map[string]string{"no price cap": "max_price_per_hour = 1.1\n", "no keys": "public_keys = [\"ssh-ed25519 AAAA a\"]\n",
+		"no providers": "[[rental.providers]]\nname = \"runpod\"\nkey_env = \"K\"\ncards = [\"c\"]\n"} {
+		c, err := load(good + strings.Replace(rental, bad, "", 1))
+		if err != nil || c.Rental.Validate() == nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if c, err := load(good); err != nil || c.Rental.Validate() == nil {
+		t.Errorf("a file with no [rental]: %v", err)
+	}
 }

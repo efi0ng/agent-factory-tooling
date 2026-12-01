@@ -44,6 +44,8 @@ type Pool struct {
 	pods    map[string]*pod
 	leases  map[string]*lease // by the hash of the lease id
 	waiters []*waiter         // arrival order
+
+	reconciled time.Time // when Tick last compared the records with the providers
 }
 
 // Open makes the bucket on first use and loads what it holds.

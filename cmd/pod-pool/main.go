@@ -8,6 +8,22 @@
 //	idle_minutes = 5        # an unleased pod is removed after this, on the pod
 //	backstop_minutes = 15   # the service removes one idle this much longer than that
 //
+//	[rental]                                # serve, sweep and list --provider
+//	max_price_per_hour = 1.10               # a pod costing more is never rented
+//	cap_hours = 12                          # a pod removes itself this long after it was rented
+//	image = "ubuntu:24.04"                  # what a pod is made from
+//	disk_gb = 40
+//	min_vcpus = 8
+//	min_ram_gb = 16
+//	min_cuda = "12.8"
+//	ssh_key_file = "/etc/pod-pool/ssh_key"  # the service's private key, to reach its pods
+//	public_keys = ["ssh-ed25519 AAAA... agent"]  # let in beside the service's own key
+//
+//	[[rental.providers]]                    # in the order tried
+//	name = "runpod"                         # "runpod" or "vast"
+//	key_env = "RUNPOD_API_KEY_FOR_POOL"     # the variable holding the account key; the file never holds a key
+//	cards = ["NVIDIA GeForce RTX 4090"]     # as the provider spells them
+//
 //	[broker]
 //	listen = "100.64.0.1:4222"            # broker-config: where the broker binds
 //	store_dir = "/var/lib/pod-pool/js"    # broker-config: JetStream's folder
@@ -43,6 +59,8 @@ func versionLine() string {
 
 const usage = `usage: pod-pool serve --config F [--credentials F]
        pod-pool list --config F [--credentials F] [--json]
+       pod-pool list --config F --provider
+       pod-pool sweep --config F
        pod-pool broker-config --config F --out DIR
        pod-pool --version`
 
@@ -59,7 +77,7 @@ func run(args []string, out, errs io.Writer) int {
 		fmt.Fprintln(out, versionLine())
 		return 0
 	}
-	commands := map[string]func([]string, io.Writer, io.Writer) error{"serve": serve, "list": list, "broker-config": brokerConfig}
+	commands := map[string]func([]string, io.Writer, io.Writer) error{"serve": serve, "list": list, "broker-config": brokerConfig, "sweep": sweep}
 	command, ok := commands[args[0]]
 	if !ok {
 		fmt.Fprintf(errs, "pod-pool: unknown command %q\n%s\n", args[0], usage)

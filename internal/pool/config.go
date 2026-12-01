@@ -20,6 +20,8 @@ type Config struct {
 	BackstopMinutes int    `toml:"backstop_minutes"` // the service removes one idle this much longer than that
 
 	Broker Broker `toml:"broker"`
+	// Rental is nil until the file has a [rental] table; the commands that rent check it (Rental.Validate).
+	Rental *Rental `toml:"rental"`
 }
 
 // Broker is where the broker listens (broker-config) and how a client reaches it.

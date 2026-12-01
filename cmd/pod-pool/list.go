@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"text/tabwriter"
 	"time"
 
@@ -15,10 +17,11 @@ import (
 // list asks the service for its pods; --json prints the reply as received, what monitors read.
 func list(args []string, out, errs io.Writer) error {
 	var credentials *string
-	var asJSON *bool
+	var asJSON, direct *bool
 	_, config, err := flagsFor("list", args, errs, func(f *flag.FlagSet) {
 		credentials = f.String("credentials", "", "the broker login (default: broker.credentials_file)")
 		asJSON = f.Bool("json", false, "print the service's reply")
+		direct = f.Bool("provider", false, "read the providers directly: the pool's pods by name, no broker")
 	})
 	if err != nil {
 		return err
@@ -26,6 +29,9 @@ func list(args []string, out, errs io.Writer) error {
 	cfg, err := pool.LoadConfig(*config)
 	if err != nil {
 		return err
+	}
+	if *direct {
+		return listProviders(cfg, out, errs)
 	}
 	nc, err := connect(cfg, *credentials)
 	if err != nil {
@@ -59,4 +65,22 @@ func list(args []string, out, errs io.Writer) error {
 			time.Duration(p.AgeS)*time.Second, time.Duration(p.IdleS)*time.Second, p.CostPerHour, p.Cost, holder)
 	}
 	return table.Flush()
+}
+
+// listProviders prints the pool's pods as the providers list them: what is left to see when the service is down.
+func listProviders(cfg pool.Config, out, errs io.Writer) error {
+	provs, err := buildProviders(cfg, false, slog.New(slog.NewTextHandler(errs, nil)))
+	if err != nil {
+		return err
+	}
+	for _, prov := range provs {
+		names, err := pool.Ours(context.Background(), prov, cfg.Prefix)
+		if err != nil {
+			return err
+		}
+		for _, name := range names {
+			fmt.Fprintf(out, "%s\t%s\n", name, prov.Name())
+		}
+	}
+	return nil
 }

@@ -31,11 +31,6 @@ func connect(cfg pool.Config, credentials string) (*nats.Conn, error) {
 	return nats.Connect(cfg.Broker.URL, nats.UserInfo(login.User, login.Password), nats.Name("pod-pool"))
 }
 
-// providers are the pool's providers in the order they are tried. None is built in yet.
-func providers(pool.Config) ([]pool.Provider, error) {
-	return nil, errors.New("no provider is built in yet")
-}
-
 func serve(args []string, _, errs io.Writer) error {
 	var credentials *string
 	_, config, err := flagsFor("serve", args, errs, func(f *flag.FlagSet) {
@@ -48,7 +43,8 @@ func serve(args []string, _, errs io.Writer) error {
 	if err != nil {
 		return err
 	}
-	provs, err := providers(cfg)
+	log := slog.New(slog.NewTextHandler(errs, nil))
+	provs, err := buildProviders(cfg, true, log)
 	if err != nil {
 		return err
 	}
@@ -63,7 +59,6 @@ func serve(args []string, _, errs io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	log := slog.New(slog.NewTextHandler(errs, nil))
 	p, err := pool.Open(ctx, pool.Options{Config: cfg, Providers: provs, JS: js, Log: log})
 	if err != nil {
 		return err
