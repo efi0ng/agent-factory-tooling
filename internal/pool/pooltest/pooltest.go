@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"sort"
 	"sync"
 	"testing"
@@ -161,7 +162,7 @@ func (f *Fake) MarkOf(name string) (time.Time, bool) {
 // settings (the file picks the folder and the port).
 func Server(t testing.TB, configFile string) *server.Server {
 	t.Helper()
-	opts := &server.Options{Port: -1, JetStream: true, StoreDir: t.TempDir(), NoLog: true, NoSigs: true}
+	opts := &server.Options{Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: t.TempDir(), NoLog: true, NoSigs: true}
 	if configFile != "" {
 		var err error
 		if opts, err = server.ProcessConfigFile(configFile); err != nil {
@@ -178,6 +179,10 @@ func Server(t testing.TB, configFile string) *server.Server {
 		t.Fatal("the in-process broker did not start")
 	}
 	t.Cleanup(s.Shutdown)
+	// A listener on another interface makes Windows Firewall prompt for every new test binary.
+	if addr, ok := s.Addr().(*net.TCPAddr); !ok || !addr.IP.IsLoopback() {
+		t.Fatalf("the in-process broker listens on %v; test brokers must listen on loopback", s.Addr())
+	}
 	return s
 }
 
