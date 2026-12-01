@@ -119,7 +119,7 @@ func TestAJobThatFailsAfterTheGrantReleasesTheLeaseAndWritesTheResultWithItsCost
 			if code != run.ExitNotRun || res.Ran || !strings.Contains(res.NotRun, c.reason) {
 				t.Fatalf("exit %d, ran %v, not_run %q, want %q", code, res.Ran, res.NotRun, c.reason)
 			}
-			if r.pool.releases != 1 || res.Cost.PodUSD != 0.07 || res.Cost.ModelUSD != c.model {
+			if r.pool.releases != 1 || res.Cost.PodUSD != 0.07 || res.Cost.ModelUSD != c.model || res.Cost.IdleBoundUSD != 0.05 || res.Cost.ChargedUSD != 0.12 {
 				t.Fatalf("releases %d, costs %+v", r.pool.releases, res.Cost)
 			}
 		})

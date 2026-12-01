@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"regexp"
 	"sync"
@@ -134,7 +135,8 @@ func Run(ctx context.Context, d Deps, j Job) int {
 		facts.ReleaseError = err.Error()
 		say("review: the lease was not released (" + err.Error() + "); it ends by itself when it expires")
 	} else if rel.Cost != nil {
-		facts.Lease = result.Cost{PodUSD: rel.Cost.Own, IdleUSD: rel.Cost.Idle, TotalUSD: rel.Cost.Total}
+		facts.Lease = result.Cost{PodUSD: rel.Cost.Own, IdleUSD: rel.Cost.Idle, TotalUSD: rel.Cost.Total, IdleBoundUSD: rel.Cost.IdleBound,
+			ChargedUSD: math.Round((rel.Cost.Own+rel.Cost.Idle+rel.Cost.IdleBound)*1e6) / 1e6}
 	}
 	res := result.Of(facts)
 	res.Published, res.PublishNote = s.publish(ctx, res)

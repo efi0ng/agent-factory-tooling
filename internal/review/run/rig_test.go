@@ -103,7 +103,7 @@ func (p *fakePool) cost() *pool.Cost {
 	if own == 0 {
 		own = 0.07 // a run that took no fake time still cost something
 	}
-	return &pool.Cost{Own: own, Total: own}
+	return &pool.Cost{Own: own, Total: own, IdleBound: 0.05}
 }
 
 func (p *fakePool) Renew(_ context.Context, in pool.LeaseIn) (pool.Reply, error) {

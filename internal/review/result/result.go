@@ -31,7 +31,11 @@ type Cost struct {
 	PodUSD   float64 `json:"pod_usd"`
 	IdleUSD  float64 `json:"idle_usd"`
 	TotalUSD float64 `json:"lease_total_usd"`
-	ModelUSD float64 `json:"model_usd"`
+	// IdleBoundUSD is the most the pod's idle after the release can cost; ChargedUSD is own + idle so far + that bound,
+	// the number to count for the lease.
+	IdleBoundUSD float64 `json:"idle_bound_usd"`
+	ChargedUSD   float64 `json:"charged_usd"`
+	ModelUSD     float64 `json:"model_usd"`
 }
 
 // PodCap says the job was stopped at the pod cap.

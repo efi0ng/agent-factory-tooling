@@ -94,10 +94,10 @@ func TestNoKeyAndNoLeaseIDWhereTheyMustNotBe(t *testing.T) {
 	others := [][]byte{list, r.ask(pool.SubjectRenew, id), r.ask(pool.SubjectMine, id), r.ask(pool.SubjectRelease, id)}
 
 	onlyAllowed(t, "the grant", granted, "v ok lease state plan branch run since_s expires_in_s cost_per_hour "+
-		"pod pod.name pod.provider pod.address pod.port pod.user pod.host_key cost cost.own cost.idle cost.total")
+		"pod pod.name pod.provider pod.address pod.port pod.user pod.host_key cost cost.own cost.idle cost.total cost.idle_bound")
 	for i, doc := range others[1:] {
 		onlyAllowed(t, fmt.Sprintf("reply %d", i+1), doc, "v ok state plan branch run since_s expires_in_s cost_per_hour "+
-			"pod pod.name pod.provider pod.address pod.port pod.user pod.host_key cost cost.own cost.idle cost.total")
+			"pod pod.name pod.provider pod.address pod.port pod.user pod.host_key cost cost.own cost.idle cost.total cost.idle_bound")
 	}
 	onlyAllowed(t, "the listing", list, "protocol box pods pods.name pods.provider pods.status pods.age_s pods.idle_s "+
 		"pods.cost_per_hour pods.cost pods.leased pods.leased.plan pods.leased.branch pods.leased.since_s")

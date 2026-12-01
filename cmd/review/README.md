@@ -94,9 +94,11 @@ JSON at `--result`, scrubbed of both keys: `plan`, `branch`, `head`, `run_id`, `
 `counts` (`evidence_shown`, `evidence_gaps`, `correctness`, `confirmed`, `unconfirmed`, `push_back`); `confirmed` and
 `unconfirmed` (each finding, with the triage's evidence or why it is not confirmed); `tests` (`written`, `passed`,
 `failed`, `code_bugs`, `wrong`, `untriaged`, `wrong_rate`: wrong over written less untriaged, null when none judged);
-`triage`; `failed_tests`; `cost` (`pod_usd`, `idle_usd`, `lease_total_usd` as the pool reported them at release, and
-`model_usd`, the harness's own estimate); `model_spend` (`cap_usd`, `spent_usd`, `cut`, `unpriced`, tokens); `pod_cap`
-(`cap_usd`, `stopped`). The idle time after a release is charged to the lease later: read it from the pool.
+`triage`; `failed_tests`; `cost` (`pod_usd`, `idle_usd`, `lease_total_usd` as the pool reported them at release; `idle_bound_usd`, the most the
+pod's idle after the release can cost, `idle_minutes` at its price; `charged_usd` = `pod_usd` + `idle_usd` + `idle_bound_usd`,
+the number to count for the lease, an overcount of at most `idle_minutes` of pod time when the pod is reused sooner and
+never an undercount; and `model_usd`, the harness's own estimate); `model_spend` (`cap_usd`, `spent_usd`, `cut`, `unpriced`, tokens); `pod_cap`
+(`cap_usd`, `stopped`).
 
 ### findings.json
 

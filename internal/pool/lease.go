@@ -125,6 +125,7 @@ func (p *Pool) costLocked(hash string, l *lease) Cost {
 		c.Idle += l.Price * now.Sub(pd.IdleSince).Hours()
 	}
 	c.Own, c.Idle = round(c.Own), round(c.Idle)
+	c.IdleBound = round(l.Price * float64(p.cfg.IdleMinutes) / 60)
 	c.Total = round(c.Own + c.Idle)
 	return c
 }

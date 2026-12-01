@@ -76,11 +76,14 @@ type PodAccess struct {
 	HostKey  string `json:"host_key"`
 }
 
-// Cost is a lease's: its own time, and the idle time after its release that left the pod idle, in dollars.
+// Cost is a lease's: its own time, and the idle time after its release that left the pod idle, in dollars. IdleBound is
+// the most the idle can still cost, idle_minutes at the pod's price: a caller that must count the idle when it
+// releases adds it (an overcount of at most that, when the pod is reused sooner; never an undercount).
 type Cost struct {
-	Own   float64 `json:"own"`
-	Idle  float64 `json:"idle"`
-	Total float64 `json:"total"`
+	Own       float64 `json:"own"`
+	Idle      float64 `json:"idle"`
+	Total     float64 `json:"total"`
+	IdleBound float64 `json:"idle_bound"`
 }
 
 // ListReply is `pods.list`, read by monitors (`pod-pool list --json` prints the same). Box changes with every new box.

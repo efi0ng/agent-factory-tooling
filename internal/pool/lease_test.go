@@ -39,7 +39,7 @@ func TestLeasesExpireUnlessRenewedAndIdleIsChargedToTheLeaseThatLeftIt(t *testin
 	r.clock.Advance(24 * time.Minute) // minute 50: a ended at 50
 	r.pool.Tick(r.ctx)
 	released := r.release(a.Lease)
-	if !released.OK || released.State != "released" || !near(released.Cost.Own, price*50/60) || released.Cost.Idle != 0 {
+	if !released.OK || released.State != "released" || !near(released.Cost.Own, price*50/60) || released.Cost.Idle != 0 || !near(released.Cost.IdleBound, price*5/60) {
 		t.Fatalf("release reply: %+v", released)
 	}
 	r.clock.Advance(3 * time.Minute) // a's pod has been idle 3 minutes, c's since minute 26
