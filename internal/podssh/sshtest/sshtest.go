@@ -1,5 +1,6 @@
-// Package sshtest is an in-process SSH server for tests of anything that reaches a pod: it takes one client key, runs
-// nothing and records every command with the input it was sent. Only tests import it.
+// Package sshtest is an in-process SSH server for tests of anything that reaches a pod: it takes one client key and
+// records every command with the input it was sent. It runs nothing unless Shell is set, when each command is run by
+// the local bash, as a pod's sshd would. Only tests import it.
 package sshtest
 
 import (
@@ -8,8 +9,10 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/pem"
+	"errors"
 	"io"
 	"net"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +32,9 @@ type Server struct {
 	Port    int
 	// HostKey is the key it shows, as an authorized_keys line.
 	HostKey string
+	// Shell, set before the first client connects, runs every command with this bash (stdout and stderr on the two
+	// channel streams, the exit status sent back) instead of answering 0 to it.
+	Shell string
 
 	mu       sync.Mutex
 	commands []Command
@@ -135,8 +141,21 @@ func (s *Server) session(ch ssh.Channel, requests <-chan *ssh.Request) {
 		stdin, _ := io.ReadAll(ch)
 		s.mu.Lock()
 		s.commands = append(s.commands, Command{Line: line, Stdin: string(stdin)})
+		shell := s.Shell
 		s.mu.Unlock()
-		_, _ = ch.SendRequest("exit-status", false, []byte{0, 0, 0, 0})
+		code := uint32(0)
+		if shell != "" {
+			cmd := exec.Command(shell, "-c", line)
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(stdin), ch, ch.Stderr()
+			if err := cmd.Run(); err != nil {
+				code = 255
+				var exit *exec.ExitError
+				if errors.As(err, &exit) {
+					code = uint32(exit.ExitCode())
+				}
+			}
+		}
+		_, _ = ch.SendRequest("exit-status", false, binary.BigEndian.AppendUint32(nil, code))
 		return
 	}
 }

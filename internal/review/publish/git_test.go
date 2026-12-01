@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/efi0ng/agent-factory-tooling/internal/review/publish"
@@ -24,6 +25,14 @@ func git(t *testing.T, dir string, args ...string) string {
 // A record lands as a folder on the records branch, beside what is already there, and the deploy key never touches a
 // file in the repository.
 func TestAPublishedRecordLandsBesideTheOnesThatAreThere(t *testing.T) {
+	// A Windows temp path (backslashes, a space) and one with a quote reach ssh whole when a POSIX shell reads the command.
+	for _, key := range []string{`E:\Users\a b\Temp\review-publish-1\deploy_key`, `/tmp/it's here/deploy_key`} {
+		out, err := exec.Command("bash", "-c", `printf '%s\n' `+publish.SSHCommand(key)).Output()
+		words := strings.Split(strings.TrimSpace(string(out)), "\n")
+		if err != nil || len(words) < 3 || words[2] != strings.ReplaceAll(key, `\`, "/") {
+			t.Fatalf("%s: ssh was given %q (%v)", key, words, err)
+		}
+	}
 	root := t.TempDir()
 	bare := filepath.Join(root, "origin.git")
 	git(t, root, "init", "-q", "--bare", "--initial-branch=records", bare)

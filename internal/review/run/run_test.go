@@ -131,10 +131,12 @@ func TestACorrectnessFindingIsConfirmedOnlyByAFailingTestJudgedACodeBug(t *testi
 	findings := `{"correctness":[
 	 {"id":"c1","title":"bug","test":"t::bug","evidence":"e"}, {"id":"c2","title":"wrong","test":"t::wrong","evidence":"e"},
 	 {"id":"c3","title":"unjudged","test":"t::unjudged","evidence":"e"}, {"id":"c4","title":"undecided","test":"t::undecided","evidence":"e"},
-	 {"id":"c5","title":"passes","test":"t::passing","evidence":"e"}, {"id":"c6","title":"no test","test":"","evidence":"e"}]}`
+	 {"id":"c5","title":"passes","test":"t::passing","evidence":"e"}, {"id":"c6","title":"no test","test":"","evidence":"e"},
+	 {"id":"c7","title":"odd word","test":"t::odd","evidence":"e"}, {"id":"c8","title":"no evidence","test":"t::bare","evidence":"e"}]}`
 	verdicts := `[{"test":"t::bug","verdict":"code_bug","evidence":"x.go:1 is wrong"},{"test":"t::wrong","verdict":"wrong_test","reason":"never claimed"},
-	 {"test":"t::undecided","verdict":"undecided","reason":"cannot see the fixture"}]`
-	pytestOut := "=== short test summary info ===\nFAILED t::bug - assert\nFAILED t::wrong - assert\nFAILED t::unjudged - assert\nFAILED t::undecided - assert\n=== 4 failed, 3 passed in 1.00s ===\n"
+	 {"test":"t::undecided","verdict":"undecided","reason":"cannot see the fixture"},
+	 {"test":"t::odd","verdict":"maybe","evidence":"x"},{"test":"t::bare","verdict":"code_bug","evidence":""}]`
+	pytestOut := "=== short test summary info ===\nFAILED t::bug - assert\nFAILED t::wrong - assert\nFAILED t::unjudged - assert\nFAILED t::undecided - assert\nFAILED t::odd - assert\nFAILED t::bare - assert\n=== 6 failed, 3 passed in 1.00s ===\n"
 	for _, edited := range []bool{false, true} {
 		name := "the triage left the repository alone"
 		if edited {
@@ -150,24 +152,24 @@ func TestACorrectnessFindingIsConfirmedOnlyByAFailingTestJudgedACodeBug(t *testi
 				t.Fatalf("exit %d: %s", code, r.output())
 			}
 			if edited {
-				if len(res.Confirmed) != 0 || res.Counts.Unconfirmed != 6 || !strings.Contains(res.Triage.Note, "edited") {
+				if len(res.Confirmed) != 0 || res.Counts.Unconfirmed != 8 || !strings.Contains(res.Triage.Note, "edited") {
 					t.Fatalf("an edited repository confirmed something: %+v %s", res.Counts, res.Triage.Note)
 				}
 				return
 			}
-			if len(res.Confirmed) != 1 || res.Confirmed[0].ID != "c1" || res.Counts.Unconfirmed != 5 {
+			if len(res.Confirmed) != 1 || res.Confirmed[0].ID != "c1" || res.Counts.Unconfirmed != 7 {
 				t.Fatalf("confirmed %+v, counts %+v", res.Confirmed, res.Counts)
 			}
 			why := map[string]string{}
 			for _, u := range res.Unconfirmed {
 				why[u.ID] = u.Why
 			}
-			for id, want := range map[string]string{"c2": "judged wrong", "c3": "not judged", "c4": "not judged", "c5": "passed", "c6": "no test"} {
+			for id, want := range map[string]string{"c2": "judged wrong", "c3": "not judged", "c4": "not judged", "c5": "passed", "c6": "no test", "c7": "not judged", "c8": "not judged"} {
 				if !strings.Contains(why[id], want) {
 					t.Errorf("%s: %q, want %q", id, why[id], want)
 				}
 			}
-			if res.Tests.Written != 7 || res.Tests.CodeBugs != 1 || res.Tests.Wrong != 1 || res.Tests.Untriaged != 2 {
+			if res.Tests.Written != 9 || res.Tests.CodeBugs != 1 || res.Tests.Wrong != 1 || res.Tests.Untriaged != 4 {
 				t.Fatalf("tests %+v", res.Tests)
 			}
 		})
@@ -202,7 +204,8 @@ func TestAStreamCrossingTheModelCapIsStoppedAndOneUnderItIsLeftAlone(t *testing.
 	})
 }
 
-// Claim 5: a head whose result exists is refused before a lease is requested; another head is not.
+// Claim 5: a head whose result exists is refused before a lease is requested; another head is not; a pool that is down or
+// grants no pod refuses too, with nothing written.
 func TestAHeadWithAResultIsRefusedBeforeALeaseIsRequested(t *testing.T) {
 	r := newRig(t)
 	if err := os.WriteFile(r.job.ResultPath, []byte("{}"), 0o644); err != nil {
@@ -210,6 +213,16 @@ func TestAHeadWithAResultIsRefusedBeforeALeaseIsRequested(t *testing.T) {
 	}
 	if code := run.Run(context.Background(), r.deps(), r.job); code != run.ExitRefused || len(r.pool.requests) != 0 {
 		t.Fatalf("exit %d, %d requests", code, len(r.pool.requests))
+	}
+	for _, down := range []bool{true, false} { // the pool is unreachable, or grants no pod: nothing leased, nothing written
+		r := newRig(t)
+		r.pool.down, r.pool.noPod = down, !down
+		if code := run.Run(context.Background(), r.deps(), r.job); code != run.ExitRefused || r.pool.releases != 0 {
+			t.Fatalf("down %v: exit %d, %d releases", down, code, r.pool.releases)
+		}
+		if _, err := os.Stat(r.job.ResultPath); err == nil {
+			t.Fatalf("down %v: a result was written for a run that never leased a pod", down)
+		}
 	}
 	r.job.ResultPath += ".other"
 	if code := run.Run(context.Background(), r.deps(), r.job); code != run.ExitRan || len(r.pool.requests) != 1 {
@@ -311,6 +324,45 @@ func TestTheRulesOfTheRetiredPythonCatchingRunStillHold(t *testing.T) {
 		}, func(t *testing.T, r *rig, code int, res result.Result) {
 			if !res.ModelSpend.Unpriced || res.ModelSpend.Input != 500 {
 				t.Fatalf("%+v", res.ModelSpend)
+			}
+		}},
+		{"a message whose usage lacks its cost adds nothing", func(r *rig) {
+			r.pod.on["writer"] = writes(message(0.01, 10), `{"type":"message_end","message":{"role":"assistant","usage":{"input":500,"output":50}}}`+"\n")
+		}, func(t *testing.T, r *rig, code int, res result.Result) {
+			if res.ModelSpend.Input != 10 || res.ModelSpend.Spent != 0.01 {
+				t.Fatalf("%+v", res.ModelSpend)
+			}
+		}},
+		{"a pod image without git fails in plain words", func(r *rig) {
+			r.pod.on["setup"] = exits(127, "Error: git is not installed on the pod image (it must provide git and an ssh client)\n")
+		}, func(t *testing.T, r *rig, code int, res result.Result) {
+			if !strings.Contains(res.NotRun, "git is not installed on the pod image") || !strings.Contains(strings.Join(r.pod.cmds, "\n"), "command -v $t") {
+				t.Fatalf("%q", res.NotRun)
+			}
+		}},
+		{"a release that fails after the record was read keeps the record and the pod's cost", func(r *rig) {
+			r.pool.releaseErr = errors.New("the pool did not answer")
+			r.pod.on["writer"] = func(_ context.Context, out io.Writer) (int, error) {
+				r.clock.Advance(30 * time.Minute)
+				return 0, nil
+			}
+		}, func(t *testing.T, r *rig, code int, res result.Result) {
+			if code != run.ExitRan || !res.Ran || res.ReleaseError == "" || res.Cost.PodUSD != 0.3 || res.Cost.ChargedUSD != 0.3 || !res.Published || len(r.pub.files) != 1 {
+				t.Fatalf("exit %d, ran %v, release error %q, cost %+v, published %v", code, res.Ran, res.ReleaseError, res.Cost, res.Published)
+			}
+		}},
+		{"a record without the tool's own files says so", func(r *rig) {
+			r.pod.record = map[string][]byte{"other.txt": []byte("x")}
+		}, func(t *testing.T, r *rig, code int, res result.Result) {
+			if !strings.Contains(res.RecordNote, "none of the tool's own files") {
+				t.Fatalf("%q", res.RecordNote)
+			}
+		}},
+		{"an empty record says so", func(r *rig) {
+			r.pod.record = map[string][]byte{}
+		}, func(t *testing.T, r *rig, code int, res result.Result) {
+			if res.RecordNote != "the record came back empty" {
+				t.Fatalf("%q", res.RecordNote)
 			}
 		}},
 		{"failures counted but not named stay untriaged", func(r *rig) {

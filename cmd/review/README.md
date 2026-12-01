@@ -33,6 +33,10 @@ run under `work_dir`:
 6. brings the record back, scrubs both keys from every file (whole, and line by line for a multi-line key), pushes it to
    `git.record_ref` under `git.record_folder/<run id>/`; a record that cannot be scrubbed is not pushed, only its outcome.
 
+The pod's image must provide `git` and an ssh client (the run needs them before any setup; nothing is bootstrapped): a pod
+without them fails the run with "git is not installed on the pod image". Locally, `git` and `ssh` must be on the PATH for
+the push of the record; on Windows the key file's path is given to ssh with forward slashes.
+
 Every limit in the file is required; an unknown key is an error. The commands run with bash in the clone and read these
 variables (paths and names, never a key's text): `REVIEW_ROOT`, `REVIEW_REPO`, `REVIEW_OUT`, `REVIEW_MODEL`,
 `REVIEW_MODEL_KEY_FILE`, `REVIEW_DEPLOY_KEY_FILE`, `REVIEW_CATCH_DIR`, `REVIEW_BASE`, `REVIEW_BRANCH`, `REVIEW_HEAD`. The
@@ -90,7 +94,9 @@ triage_seconds = 300
 ### The result
 
 JSON at `--result`, scrubbed of both keys: `plan`, `branch`, `head`, `run_id`, `model`, `trial`, `ran`, `not_run`,
-`record` (the folder on the records branch), `published`, `publish_note`, `release_error`, `harness_version`;
+`record` (the folder on the records branch), `record_note` (set when the record came back empty or without the tool's own
+files, so zeros are not read as findings), `findings_note`, `published`, `publish_note`, `release_error` (the lease could
+not be released; the pod's cost is then its own time at its price, without the idle bound), `harness_version`;
 `counts` (`evidence_shown`, `evidence_gaps`, `correctness`, `confirmed`, `unconfirmed`, `push_back`); `confirmed` and
 `unconfirmed` (each finding, with the triage's evidence or why it is not confirmed); `tests` (`written`, `passed`,
 `failed`, `code_bugs`, `wrong`, `untriaged`, `wrong_rate`: wrong over written less untriaged, null when none judged);

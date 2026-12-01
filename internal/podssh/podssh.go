@@ -84,8 +84,7 @@ func (c *Client) run(ctx context.Context, t Target, check ssh.HostKeyCallback, c
 	return out.String(), err
 }
 
-// Exec is Run for a long command: what it prints goes to out as it comes (the writer is called from two goroutines
-// and must be safe for that), and a command that ran and failed is its exit status, not an error. The error is for a
+// Exec is Run for a long command: what it prints goes to out as it comes, and a command that ran and failed is its exit status, not an error. The error is for a
 // command that could not be run or a connection that was lost; ctx ending closes the connection.
 func (c *Client) Exec(ctx context.Context, t Target, hostKey, command string, stdin []byte, out io.Writer) (int, error) {
 	if hostKey == "" {
@@ -145,7 +144,8 @@ func (c *Client) exec(ctx context.Context, t Target, check ssh.HostKeyCallback, 
 		return 0, err
 	}
 	defer session.Close()
-	session.Stdout, session.Stderr = out, out
+	w := &syncWriter{w: out} // stdout and stderr are copied on two goroutines; a bytes.Buffer's ReadFrom is not safe for that
+	session.Stdout, session.Stderr = w, w
 	if stdin != nil {
 		session.Stdin = bytes.NewReader(stdin)
 	}
@@ -155,6 +155,18 @@ func (c *Client) exec(ctx context.Context, t Target, check ssh.HostKeyCallback, 
 		return exit.ExitStatus(), nil
 	}
 	return 0, err
+}
+
+// syncWriter lets two goroutines write to one writer, and hides the writer's ReadFrom so io.Copy writes in plain chunks.
+type syncWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(p)
 }
 
 type lockedBuffer struct {

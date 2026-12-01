@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -76,20 +77,25 @@ func (c *clock) Advance(d time.Duration) {
 
 // fakePool grants one pod at podPrice, counts renewals and releases and reports the lease's cost by the fake clock.
 type fakePool struct {
-	mu        sync.Mutex
-	clock     *clock
-	requests  []pool.RequestIn
-	renews    int
-	releases  int
-	grantedAt time.Time
-	refuse    bool // refuse renewals
-	noPod     bool
+	mu         sync.Mutex
+	clock      *clock
+	requests   []pool.RequestIn
+	renews     int
+	releases   int
+	grantedAt  time.Time
+	refuse     bool // refuse renewals
+	noPod      bool
+	down       bool // the pool does not answer
+	releaseErr error
 }
 
 func (p *fakePool) Request(_ context.Context, in pool.RequestIn) (pool.Reply, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.requests = append(p.requests, in)
+	if p.down {
+		return pool.Reply{}, errors.New("the pool did not answer")
+	}
 	if p.noPod {
 		return pool.Reply{V: 1, NoPod: true, Error: "no pod"}, nil
 	}
@@ -120,6 +126,9 @@ func (p *fakePool) Release(_ context.Context, _ pool.LeaseIn) (pool.Reply, error
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.releases++
+	if p.releaseErr != nil {
+		return pool.Reply{}, p.releaseErr
+	}
 	return pool.Reply{V: 1, OK: true, Cost: p.cost()}, nil
 }
 

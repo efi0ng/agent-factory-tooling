@@ -54,7 +54,7 @@ func (s *session) facts() result.Facts {
 		Record: cfg.Git.RecordFolder + "/" + s.runID, NotRun: s.notRun, Pytest: s.pytestOut, HarnessOut: s.harnessOut,
 		Report: string(s.record[result.ReportFile]), Findings: string(s.record[result.FindingsFile]),
 		Verdicts: string(s.record[result.VerdictsFile]), TriageNote: s.triageNote, HarnessRC: s.harnessRC,
-		TestsTimedOut: s.timedOut, TestLimitS: cfg.Limits.TestS, Spend: s.meter.State(), PodCapUSD: cfg.PodCapUSD}
+		RecordNote: s.recordNote(), TestsTimedOut: s.timedOut, TestLimitS: cfg.Limits.TestS, Spend: s.meter.State(), PodCapUSD: cfg.PodCapUSD}
 	return f
 }
 
@@ -138,7 +138,8 @@ func (s *session) stages(ctx context.Context) string {
 		}
 	}
 	s.say("review: cloning and setting up")
-	clone := fmt.Sprintf(`export GIT_SSH_COMMAND=%s; rm -rf %s && git clone -q --branch %s %s %s && cd %s && git fetch -q origin +refs/heads/%s:refs/remotes/origin/%s && `+
+	clone := fmt.Sprintf(`for t in git ssh; do command -v $t >/dev/null || { echo "Error: $t is not installed on the pod image (it must provide git and an ssh client)"; exit 127; }; done; `+
+		`export GIT_SSH_COMMAND=%s; rm -rf %s && git clone -q --branch %s %s %s && cd %s && git fetch -q origin +refs/heads/%s:refs/remotes/origin/%s && `+
 		`{ [ "$(git rev-parse HEAD)" = %s ] || { echo "head moved: origin has $(git rev-parse HEAD)"; exit 3; }; } && %s`,
 		podssh.Quote("ssh -i "+s.dir("keys/deploy_key")+" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"), podssh.Quote(s.repo()),
 		podssh.Quote(s.j.Branch), podssh.Quote(cfg.Git.RepoURL), podssh.Quote(s.repo()), podssh.Quote(s.repo()),
@@ -221,7 +222,7 @@ func (s *session) pass(ctx context.Context, name string, seconds int, input, out
 	}
 	pid := s.out(name + ".pid")
 	inner := "echo $$ > " + podssh.Quote(pid) + "; exec " + limited(seconds, cfg.Commands.Run)
-	script := "cd " + podssh.Quote(s.repo()) + "; " + orTrue(before) + "; setsid bash -c " + podssh.Quote(inner) + " < " + podssh.Quote(input) + " 2>&1 | tee " + podssh.Quote(s.out(outFile))
+	script := "cd " + podssh.Quote(s.repo()) + "; " + orTrue(before) + "; $(command -v setsid) bash -c " + podssh.Quote(inner) + " < " + podssh.Quote(input) + " 2>&1 | tee " + podssh.Quote(s.out(outFile))
 	var killers sync.WaitGroup
 	lines := &harness.Lines{F: func(line string) {
 		if s.meter.Line(name, line) {
@@ -246,7 +247,7 @@ func (s *session) pass(ctx context.Context, name string, seconds int, input, out
 }
 
 func killCommand(pidFile string) string {
-	return fmt.Sprintf("p=$(cat %s) && { kill -TERM -- -$p; sleep %d; kill -KILL -- -$p; } 2>/dev/null; true", podssh.Quote(pidFile), killGrace)
+	return fmt.Sprintf("p=$(cat %s) && { kill -TERM -- -$p || kill -TERM $p; sleep %d; kill -KILL -- -$p || kill -KILL $p; } 2>/dev/null; true", podssh.Quote(pidFile), killGrace)
 }
 
 func orTrue(cmd string) string {
@@ -285,4 +286,17 @@ func (s *session) fetch(ctx context.Context) (map[string][]byte, error) {
 		}
 		files[strings.TrimPrefix(path.Clean(h.Name), "./")] = data
 	}
+}
+
+// recordNote says when the record has none of the tool's own files, so zeros in the result are not read as findings.
+func (s *session) recordNote() string {
+	switch {
+	case s.notRun != "" || s.record == nil:
+		return ""
+	case len(s.record) == 0:
+		return "the record came back empty"
+	case s.record[result.ReportFile] == nil && s.record[result.HarnessOut] == nil:
+		return "the record holds none of the tool's own files (no harness.txt, no harness.out): its findings and verdicts are unknown"
+	}
+	return ""
 }

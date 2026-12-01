@@ -81,6 +81,7 @@ type Result struct {
 	PublishNote    string                 `json:"publish_note,omitempty"`
 	HarnessVersion string                 `json:"harness_version,omitempty"`
 	Counts         Counts                 `json:"counts"`
+	RecordNote     string                 `json:"record_note,omitempty"`
 	FindingsNote   string                 `json:"findings_note,omitempty"`
 	Confirmed      []findings.Confirmed   `json:"confirmed"`
 	Unconfirmed    []findings.Unconfirmed `json:"unconfirmed"`
@@ -109,19 +110,23 @@ type Facts struct {
 	PodCapUSD                                float64
 	PodCapStopped                            bool
 	ReleaseError                             string
+	RecordNote                               string
 }
 
 // Of is the result of a run.
 func Of(f Facts) Result {
-	r := Result{ReleaseError: f.ReleaseError, Plan: f.Plan, Branch: f.Branch, Head: f.Head, RunID: f.RunID, Model: f.Model, Trial: f.Trial, Record: f.Record,
+	r := Result{ReleaseError: f.ReleaseError, RecordNote: f.RecordNote, Plan: f.Plan, Branch: f.Branch, Head: f.Head, RunID: f.RunID, Model: f.Model, Trial: f.Trial, Record: f.Record,
 		Cost: f.Lease, ModelSpend: f.Spend, PodCap: PodCap{f.PodCapUSD, f.PodCapStopped}, HarnessVersion: firstLine(f.Report),
 		Confirmed: []findings.Confirmed{}, Unconfirmed: []findings.Unconfirmed{}, FailedTests: []string{},
 		Triage: triage.Of(nil, "", "", 0)}
 	r.Cost.ModelUSD = f.Spend.Spent
 	passed, failed := pytest.Counts(f.Pytest)
 	file, err := findings.Parse(f.Findings)
-	if err != nil {
+	switch {
+	case err != nil:
 		r.FindingsNote = "findings.json is not valid JSON"
+	case strings.TrimSpace(f.Findings) == "":
+		r.FindingsNote = "the harness wrote no findings.json"
 	}
 	switch {
 	case f.NotRun != "":
@@ -154,6 +159,12 @@ func Of(f Facts) Result {
 		r.Tests.WrongRate = &rate
 	}
 	r.Confirmed, r.Unconfirmed = findings.Judge(file.Correctness, failing, r.Triage)
+	if r.Confirmed == nil {
+		r.Confirmed = []findings.Confirmed{}
+	}
+	if r.Unconfirmed == nil {
+		r.Unconfirmed = []findings.Unconfirmed{}
+	}
 	r.Counts = Counts{Correctness: len(file.Correctness), Confirmed: len(r.Confirmed), Unconfirmed: len(r.Unconfirmed), PushBack: len(file.PushBack)}
 	for _, e := range file.Evidence {
 		if e.Shown {

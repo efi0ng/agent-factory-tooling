@@ -19,6 +19,13 @@ type Git struct {
 	Tries                                 int // pushes attempted when another record lands first (default 3)
 }
 
+// SSHCommand is git's ssh command for a key file. Git runs it through a POSIX shell, which eats the backslashes of a
+// Windows path and splits one with a space: the path goes in with forward slashes, in single quotes.
+func SSHCommand(keyFile string) string {
+	path := strings.ReplaceAll(keyFile, `\`, "/")
+	return "ssh -i '" + strings.ReplaceAll(path, "'", `'\''`) + "' -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+}
+
 // Publish adds files under folder on the ref and pushes. folder is relative; names in files are relative to it.
 func (g Git) Publish(ctx context.Context, folder string, files map[string][]byte, message string) error {
 	work, err := os.MkdirTemp("", "review-publish-")
@@ -30,7 +37,7 @@ func (g Git) Publish(ctx context.Context, folder string, files map[string][]byte
 	if err := os.WriteFile(keyFile, []byte(strings.TrimRight(g.DeployKey, "\n")+"\n"), 0o600); err != nil {
 		return err
 	}
-	env := append(os.Environ(), "GIT_SSH_COMMAND=ssh -i "+keyFile+" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new")
+	env := append(os.Environ(), "GIT_SSH_COMMAND="+SSHCommand(keyFile))
 	repo := filepath.Join(work, "repo")
 	git := func(args ...string) error {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", repo, "-c", "user.name=" + g.AuthorName, "-c", "user.email=" + g.AuthorEmail}, args...)...)

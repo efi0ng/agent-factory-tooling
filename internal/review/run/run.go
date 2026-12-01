@@ -104,6 +104,7 @@ func Run(ctx context.Context, d Deps, j Job) int {
 		say("review: no pod: " + err.Error())
 		return ExitRefused
 	}
+	granted := d.Clock.Now()
 	say(fmt.Sprintf("review %s on %s (%s), pod %s at $%.2f an hour", runID, j.Branch, j.Head[:7], reply.Pod.Name, reply.PricePerH))
 
 	jobCtx, stop := context.WithCancelCause(ctx)
@@ -132,7 +133,9 @@ func Run(ctx context.Context, d Deps, j Job) int {
 		err = errors.New(rel.Error)
 	}
 	if err != nil {
-		facts.ReleaseError = err.Error()
+		// the pool's figure is unknown: the pod's own time at its price, to the moment of the release call
+		own := math.Round(reply.PricePerH*d.Clock.Now().Sub(granted).Hours()*1e6) / 1e6
+		facts.ReleaseError, facts.Lease = err.Error(), result.Cost{PodUSD: own, TotalUSD: own, ChargedUSD: own}
 		say("review: the lease was not released (" + err.Error() + "); it ends by itself when it expires")
 	} else if rel.Cost != nil {
 		facts.Lease = result.Cost{PodUSD: rel.Cost.Own, IdleUSD: rel.Cost.Idle, TotalUSD: rel.Cost.Total, IdleBoundUSD: rel.Cost.IdleBound,

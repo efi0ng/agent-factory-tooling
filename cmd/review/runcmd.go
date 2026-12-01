@@ -67,7 +67,7 @@ func runCommand(args []string, out, errs io.Writer) (int, error) {
 	deps := run.Deps{
 		Pool: client.NATS{Conn: nc},
 		Dial: func(a pool.PodAccess) run.Pod {
-			return sshPod{ssh, podssh.Target{Address: a.Address, Port: a.Port, User: a.User}, a.HostKey}
+			return run.SSHPod{Client: ssh, Target: podssh.Target{Address: a.Address, Port: a.Port, User: a.User}, HostKey: a.HostKey}
 		},
 		Publisher: publish.Git{RepoURL: cfg.Git.RepoURL, Ref: cfg.Git.RecordRef, AuthorName: cfg.Git.AuthorName, AuthorEmail: cfg.Git.AuthorEmail, DeployKey: deployKey},
 		Clock:     realClock{},
@@ -79,21 +79,6 @@ func runCommand(args []string, out, errs io.Writer) (int, error) {
 		return code, errors.New("the review did not finish")
 	}
 	return code, nil
-}
-
-// sshPod is a leased pod over the pool's SSH, pinned to the host key the grant gave.
-type sshPod struct {
-	client  *podssh.Client
-	target  podssh.Target
-	hostKey string
-}
-
-func (p sshPod) Exec(ctx context.Context, command string, stdin []byte, out io.Writer) (int, error) {
-	return p.client.Exec(ctx, p.target, p.hostKey, command, stdin, out)
-}
-
-func (p sshPod) Upload(ctx context.Context, path string, data []byte) error {
-	return p.client.Upload(ctx, p.target, p.hostKey, path, data)
 }
 
 type realClock struct{}
