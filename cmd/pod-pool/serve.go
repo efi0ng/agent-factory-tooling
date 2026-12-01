@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"io"
 	"log/slog"
@@ -10,8 +9,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/brokerconf"
 	"github.com/efi0ng/agent-factory-tooling/internal/pool"
+	"github.com/efi0ng/agent-factory-tooling/internal/pool/client"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 )
@@ -21,14 +20,7 @@ func connect(cfg pool.Config, credentials string) (*nats.Conn, error) {
 	if credentials == "" {
 		credentials = cfg.Broker.CredentialsFile
 	}
-	if cfg.Broker.URL == "" || credentials == "" {
-		return nil, errors.New("broker.url and broker.credentials_file (or --credentials) are needed")
-	}
-	login, err := brokerconf.LoadCredentials(credentials)
-	if err != nil {
-		return nil, err
-	}
-	return nats.Connect(cfg.Broker.URL, nats.UserInfo(login.User, login.Password), nats.Name("pod-pool"))
+	return client.Connect(cfg.Broker.URL, credentials, "pod-pool")
 }
 
 func serve(args []string, _, errs io.Writer) error {

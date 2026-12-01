@@ -1,0 +1,122 @@
+# review
+
+A code review of a branch on a leased pod, one pass over everything the branch changes. A headless harness (a coding
+agent run by the project's own commands) reads the branch's diff against its base, with the full source checked out for
+context, and writes `findings.json`: whether each claim of the plan's evidence plan is shown, correctness findings
+each with a catching test, and push-back points. The tests run, a second pass judges each failure (code bug or wrong
+test), and a correctness finding is confirmed only when its test failed and was judged a code bug. The record is kept on
+a branch of the project's repository; a result file says what was found and what it cost.
+
+The pod comes from [`pod-pool`](../pod-pool): `review` requests a lease, renews it every `renew_minutes`, runs the job
+over SSH with the host key the grant gives, and releases it on every path. Nothing is rented before a request is
+granted and nothing is written when none is.
+
+```
+review run --config F --plan P --branch B --head SHA --prompt FILE --triage-prompt FILE --result FILE [--trial]
+review needed --base REF --exclude GLOBS --min-lines N [--repo DIR]
+review rate --records DIR
+```
+
+## run
+
+Refuses (exit 3, nothing leased, no result) when `--result` exists (one paid run per head: the caller names the file
+after the head), a key variable is empty, or no pod is granted. Otherwise, on the pod, in a folder of its own for this
+run under `work_dir`:
+
+1. uploads the model key and the repository's deploy key as files (mode 600; never on a command line) and the prompts;
+2. clones `branch`, fetches `origin/<base_branch>`, checks the head is `--head`, runs `commands.setup`;
+3. runs `commands.install` then `commands.check` (fails here, before the model is called, when the harness is not the one
+   wanted), then `commands.run` with the prompt on stdin; the catching tests go in `catch_dir`;
+4. runs `commands.report` (first line: the harness version) and `commands.test`;
+5. when tests failed, runs `commands.run` again on the triage prompt, the failures and their output; the pass must not
+   edit: if the clone or the catch folder differ after it, its verdicts are dropped;
+6. brings the record back, scrubs both keys from every file (whole, and line by line for a multi-line key), pushes it to
+   `git.record_ref` under `git.record_folder/<run id>/`; a record that cannot be scrubbed is not pushed, only its outcome.
+
+Every limit in the file is required; an unknown key is an error. The commands run with bash in the clone and read these
+variables (paths and names, never a key's text): `REVIEW_ROOT`, `REVIEW_REPO`, `REVIEW_OUT`, `REVIEW_MODEL`,
+`REVIEW_MODEL_KEY_FILE`, `REVIEW_DEPLOY_KEY_FILE`, `REVIEW_CATCH_DIR`, `REVIEW_BASE`, `REVIEW_BRANCH`, `REVIEW_HEAD`. The
+test command's output is read as pytest's with `-rfE` (a short summary naming `FAILED path::name` and a counts line).
+The harness's output is read as a JSON event stream in which `message_end` events of the assistant carry
+`usage.{input,output,cacheRead,cacheWrite,cost.total}`; that is how the model's spend is counted.
+
+Stops: a pass that takes the model's spend past `model_cap_usd` (both passes together) has its process group stopped and
+what it had done stays; the job is stopped when the lease's own pod cost reaches `pod_cap_usd` at the pod's real price,
+or when a renewal is refused. The result says so.
+
+Exit status: 0 the review ran (findings and red tests included), 1 a pod was leased and it did not run (the result file
+says why), 2 usage, 3 refused (nothing leased).
+
+```toml
+model = "model-id"                 # told to the commands as $REVIEW_MODEL
+ssh_key_file = "/home/me/.ssh/pod"   # its public key is in the pool's rental.public_keys
+model_key_env = "MODEL_API_KEY"
+deploy_key_env = "REPO_DEPLOY_KEY"   # holds the key's text
+wait_minutes = 20
+renew_minutes = 5
+model_cap_usd = 2.00
+pod_cap_usd = 0.50
+work_dir = "/work/review"
+catch_dir = "test/catch"
+base_branch = "main"
+
+[pool]
+url = "nats://100.64.0.1:4222"
+credentials_file = "/path/agent.json"
+
+[git]
+repo_url = "git@example.com:org/repo.git"
+record_ref = "records"
+record_folder = "review"
+author_name = "reviewer"
+author_email = "reviewer@example.com"
+
+[commands]
+setup = "pip install -r requirements.txt"
+install = "npm install -g some-harness"
+check = "some-harness --version"
+run = 'some-harness --model "$REVIEW_MODEL" --key-file "$REVIEW_MODEL_KEY_FILE"'
+report = "some-harness --version"
+test = "python -m pytest $REVIEW_CATCH_DIR -rfE"
+
+[limits]
+setup_seconds = 600
+install_seconds = 300
+harness_seconds = 900
+test_seconds = 120
+triage_seconds = 300
+```
+
+### The result
+
+JSON at `--result`, scrubbed of both keys: `plan`, `branch`, `head`, `run_id`, `model`, `trial`, `ran`, `not_run`,
+`record` (the folder on the records branch), `published`, `publish_note`, `release_error`, `harness_version`;
+`counts` (`evidence_shown`, `evidence_gaps`, `correctness`, `confirmed`, `unconfirmed`, `push_back`); `confirmed` and
+`unconfirmed` (each finding, with the triage's evidence or why it is not confirmed); `tests` (`written`, `passed`,
+`failed`, `code_bugs`, `wrong`, `untriaged`, `wrong_rate`: wrong over written less untriaged, null when none judged);
+`triage`; `failed_tests`; `cost` (`pod_usd`, `idle_usd`, `lease_total_usd` as the pool reported them at release, and
+`model_usd`, the harness's own estimate); `model_spend` (`cap_usd`, `spent_usd`, `cut`, `unpriced`, tokens); `pod_cap`
+(`cap_usd`, `stopped`). The idle time after a release is charged to the lease later: read it from the pool.
+
+### findings.json
+
+```json
+{"evidence": [{"claim": "...", "shown": true, "how": "..."}],
+ "correctness": [{"id": "c1", "title": "...", "test": "<test id as the runner names it>", "evidence": "..."}],
+ "push_back": [{"point": "...", "evidence": "..."}]}
+```
+
+The tool appends to the prompt where to write it. Prompt templates to start from are in [prompts.md](prompts.md).
+
+## needed
+
+`review needed --base origin/main --exclude 'docs/,*.md,test/' --min-lines 30` prints `yes N` or `no N`: N is the added
+lines of `git diff --numstat <base>...HEAD` in files no pattern excludes (a pattern ending in `/` is a folder from the
+root, one with no `/` matches a file's name, others the whole path). Only added lines count: deleting code never needs a
+review.
+
+## rate
+
+`review rate --records DIR` reads `DIR/<run>/result.json` (a checkout of the records folder) and prints, per plan and
+overall, the findings by kind, confirmed code bugs, wrong tests and the wrong-test rate. Trials, runs that did not run
+and untriaged tests are left out of the rate.

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strconv"
 	"strings"
@@ -73,37 +74,87 @@ func (c *Client) Run(ctx context.Context, t Target, hostKey, command string, std
 }
 
 func (c *Client) run(ctx context.Context, t Target, check ssh.HostKeyCallback, command string, stdin []byte) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
+	ctx, cancel := context.WithTimeout(ctx, c.Timeout) // the whole command, not only the handshake
 	defer cancel()
+	var out lockedBuffer // the session copies stdout and stderr on two goroutines
+	code, err := c.exec(ctx, t, check, command, stdin, &out)
+	if err == nil && code != 0 {
+		err = fmt.Errorf("exit status %d: %s", code, tail(out.String()))
+	}
+	return out.String(), err
+}
+
+// Exec is Run for a long command: what it prints goes to out as it comes (the writer is called from two goroutines
+// and must be safe for that), and a command that ran and failed is its exit status, not an error. The error is for a
+// command that could not be run or a connection that was lost; ctx ending closes the connection.
+func (c *Client) Exec(ctx context.Context, t Target, hostKey, command string, stdin []byte, out io.Writer) (int, error) {
+	if hostKey == "" {
+		return 0, errors.New("no host key is kept for the pod")
+	}
+	check := func(_ string, _ net.Addr, key ssh.PublicKey) error {
+		if encode(key) != hostKey {
+			return ErrHostKeyChanged
+		}
+		return nil
+	}
+	return c.exec(ctx, t, check, command, stdin, out)
+}
+
+// Upload writes data to path on the pod, readable by its user only, creating the folder. The data travels as the
+// command's input, never in the command line, so it is the way to put a key on a pod.
+func (c *Client) Upload(ctx context.Context, t Target, hostKey, path string, data []byte) error {
+	command := "umask 077 && mkdir -p " + Quote(dir(path)) + " && cat > " + Quote(path)
+	var out lockedBuffer
+	code, err := c.Exec(ctx, t, hostKey, command, data, &out)
+	if err == nil && code != 0 {
+		err = fmt.Errorf("exit status %d: %s", code, tail(out.String()))
+	}
+	return err
+}
+
+func dir(path string) string {
+	if i := strings.LastIndex(path, "/"); i > 0 {
+		return path[:i]
+	}
+	return "."
+}
+
+// Quote is s as one word for the pod's shell.
+func Quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+func (c *Client) exec(ctx context.Context, t Target, check ssh.HostKeyCallback, command string, stdin []byte, out io.Writer) (int, error) {
 	addr := net.JoinHostPort(t.Address, strconv.Itoa(t.Port))
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+	conn, err := (&net.Dialer{Timeout: c.Timeout}).DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return "", err
+		return 0, err
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() }) // ends a handshake or a command that outlives ctx
 	defer stop()
+	_ = conn.SetDeadline(time.Now().Add(c.Timeout)) // the handshake only
 	cc, chans, reqs, err := ssh.NewClientConn(conn, addr, &ssh.ClientConfig{
 		User: t.User, Auth: []ssh.AuthMethod{ssh.PublicKeys(c.signer)}, HostKeyCallback: check, Timeout: c.Timeout})
 	if err != nil {
-		return "", err
+		return 0, err
 	}
+	_ = conn.SetDeadline(time.Time{})
 	client := ssh.NewClient(cc, chans, reqs)
 	defer client.Close()
 	session, err := client.NewSession()
 	if err != nil {
-		return "", err
+		return 0, err
 	}
 	defer session.Close()
-	var out lockedBuffer // the session copies stdout and stderr on two goroutines
-	session.Stdout, session.Stderr = &out, &out
+	session.Stdout, session.Stderr = out, out
 	if stdin != nil {
 		session.Stdin = bytes.NewReader(stdin)
 	}
-	if err := session.Run(command); err != nil {
-		return out.String(), fmt.Errorf("%w: %s", err, tail(out.String()))
+	err = session.Run(command)
+	var exit *ssh.ExitError
+	if errors.As(err, &exit) {
+		return exit.ExitStatus(), nil
 	}
-	return out.String(), nil
+	return 0, err
 }
 
 type lockedBuffer struct {
