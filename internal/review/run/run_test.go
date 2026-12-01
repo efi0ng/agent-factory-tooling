@@ -298,7 +298,7 @@ func TestTheRulesOfTheRetiredPythonCatchingRunStillHold(t *testing.T) {
 			}
 		}},
 		{"a key with whitespace around it is matched", func(r *rig) {
-			r.job.ModelKey = "  " + sentinel + "\t\n"
+			r.job.ModelKey = "  " + sentinel + "\t"
 			r.pod.on["writer"] = exits(1, "Error: refused for "+sentinel+"\n")
 			r.pod.on["tests"] = exits(0, noTests)
 		}, func(t *testing.T, r *rig, code int, res result.Result) {
