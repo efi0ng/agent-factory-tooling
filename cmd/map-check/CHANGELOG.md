@@ -1,5 +1,9 @@
 # map-check changelog
 
+## 1.2.1
+
+The source hash now covers go.mod and go.sum, so a dependency bump makes a release; adding the modules pod-pool needs changes it. This tool's behaviour is unchanged.
+
 ## 1.2.0
 
 map-check: optional card sections, switched on per repository, and a check for empty sections.
