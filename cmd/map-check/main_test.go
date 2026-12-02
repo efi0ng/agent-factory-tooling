@@ -120,8 +120,8 @@ func TestFrontMatterSectionsLinksPathsAndTheVerifiedCommitAreChecked(t *testing.
 	found := problems(t, root)
 	want := []string{
 		"alpha.md has no front matter (paths, verified)",
-		"beta.md has the sections ['What it is', 'Runs on', 'Used by', 'Touches', 'Standing decisions', 'Tips', 'Removed'], " +
-			"not ['What it is', 'Runs on', 'Used by', 'Touches', 'Standing decisions', 'Gotchas', 'Removed']",
+		"beta.md has the sections ['What it is', 'Runs on', 'Used by', 'Touches', 'Tips', 'Removed'], " +
+			"not ['What it is', 'Runs on', 'Used by', 'Touches', 'Gotchas', 'Removed']",
 		"beta.md lists no paths",
 		"beta.md: link nowhere.md does not exist",
 		"beta.md: verified deadbeef is not a commit",
@@ -189,10 +189,10 @@ func TestAConflictMarkerInTheBodyIsFoundAndSoIsOneInACardWithoutFrontMatter(t *t
 	want := []string{
 		"alpha.md: line 1 is a conflict marker (<<<<<<< ours)",
 		"alpha.md has no front matter (paths, verified)",
-		"beta.md: line 29 is a conflict marker (<<<<<<< ours)",
-		"beta.md: line 31 is a conflict marker (||||||| base)",
-		"beta.md: line 33 is a conflict marker (=======)",
-		"beta.md: line 35 is a conflict marker (>>>>>>> branch)",
+		"beta.md: line 26 is a conflict marker (<<<<<<< ours)",
+		"beta.md: line 28 is a conflict marker (||||||| base)",
+		"beta.md: line 30 is a conflict marker (=======)",
+		"beta.md: line 32 is a conflict marker (>>>>>>> branch)",
 	}
 	if found := problems(t, root); !reflect.DeepEqual(found, want) {
 		t.Fatalf("got %q", found)
