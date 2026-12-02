@@ -1,5 +1,9 @@
 # map-check changelog
 
+## 1.4.0
+
+A card no longer needs `## Standing decisions`. One that has it still passes when it sits right before `## Gotchas`; anywhere else it fails with the usual "has the sections ..." message. Maps whose cards all have the section behave as before. Version floor for cards without it: 1.4.0.
+
 ## 1.3.0
 
 `docs/map/map.toml` accepts a second optional section, `avoid`: `sections = ["avoid", "quality"]`. Switched on, every card must have `## Avoid` right after `## Gotchas` (before `## Removed`), whatever the order in `map.toml`; `## Quality` stays last. Off, a card with `## Avoid` fails with the usual "has the sections ..." message. Existing maps behave as before.
