@@ -6,7 +6,11 @@ import (
 	"testing"
 )
 
-var quality = append(append([]string{}, sections...), "Quality")
+var (
+	quality   = append(append([]string{}, sections...), "Quality")
+	avoid     = []string{"What it is", "Runs on", "Used by", "Touches", "Standing decisions", "Gotchas", "Avoid", "Removed"}
+	avoidBoth = append(append([]string{}, avoid...), "Quality")
+)
 
 // mapOf is a sound map whose two cards carry the given sections, each holding a line of text, and map.toml with
 // the given text (nil: no file).
@@ -35,15 +39,33 @@ func wrongSections(card string, have, want []string) string {
 	return card + " has the sections " + pyList(have) + ", not " + pyList(want)
 }
 
-func TestNoConfigOrAnOffConfigRejectsAQualitySection(t *testing.T) {
+func TestNoConfigOrAnOffConfigRejectsAnOptionalSection(t *testing.T) {
 	for name, config := range map[string]*string{
 		"no file": nil, "empty file": str(""), "empty list": str("sections = []\n"), "comments only": str("# off\r\n\r\n"),
 	} {
-		root := mapOf(t, config, quality, "")
-		want := []string{wrongSections("alpha.md", quality, sections), wrongSections("beta.md", quality, sections)}
-		if found := problems(t, root); !reflect.DeepEqual(found, want) {
-			t.Errorf("%s: got %q", name, found)
+		for card, have := range map[string][]string{"Quality": quality, "Avoid": avoid} {
+			root := mapOf(t, config, have, "")
+			want := []string{wrongSections("alpha.md", have, sections), wrongSections("beta.md", have, sections)}
+			if found := problems(t, root); !reflect.DeepEqual(found, want) {
+				t.Errorf("%s, %s: got %q", name, card, found)
+			}
 		}
+	}
+}
+
+func TestAvoidSitsAfterGotchasBeforeRemovedWhateverTheListOrder(t *testing.T) {
+	both := str(`sections = ["quality", "avoid"]`)
+	if found := problems(t, mapOf(t, both, avoidBoth, "")); len(found) != 0 {
+		t.Errorf("both on: %q", found)
+	}
+	alone := str(`sections = ["avoid"]`)
+	if found := problems(t, mapOf(t, alone, avoid, "")); len(found) != 0 {
+		t.Errorf("avoid alone: %q", found)
+	}
+	last := append(append([]string{}, sections...), "Avoid")
+	misplaced := problems(t, mapOf(t, alone, last, ""))
+	if want := wrongSections("alpha.md", last, avoid); len(misplaced) != 2 || misplaced[0] != want {
+		t.Errorf("avoid alone, Avoid after Removed: %q", misplaced)
 	}
 }
 

@@ -9,11 +9,11 @@ import (
 
 const configFile = "map.toml"
 
-// optionalSection is a card section a repository can switch on in map.toml. The list's order is the order the
-// sections take on a card, after the required ones.
-type optionalSection struct{ key, heading string }
+// optionalSection is a card section a repository can switch on in map.toml. It has a fixed slot: right before
+// the required section named in before, or last when that is empty. The order in map.toml does not matter.
+type optionalSection struct{ key, heading, before string }
 
-var optionalSections = []optionalSection{{"quality", "Quality"}}
+var optionalSections = []optionalSection{{"avoid", "Avoid", "Removed"}, {"quality", "Quality", ""}}
 
 var (
 	keyLineRe = regexp.MustCompile(`^([A-Za-z0-9_-]+)\s*=`)
@@ -21,17 +21,16 @@ var (
 	quotedRe  = regexp.MustCompile(`"([^"]*)"`)
 )
 
-// loadConfig reads docs/map/map.toml: the one key `sections = ["quality"]`. It returns the card sections to
-// expect (the required ones, then the switched-on optional ones) and the file's problems. No file means no
-// optional sections.
+// loadConfig reads docs/map/map.toml: the one key `sections = ["avoid", "quality"]`. It returns the card
+// sections to expect (the required ones with the switched-on optional ones in their slots) and the file's
+// problems. No file means no optional sections.
 func loadConfig(root string) ([]string, []string, error) {
-	want := append([]string{}, sections...)
 	text, err := readText(filepath.Join(root, mapDir, configFile))
 	if err != nil {
 		if exists(filepath.Join(root, mapDir, configFile)) {
 			return nil, nil, err
 		}
-		return want, nil, nil
+		return wantSections(nil), nil, nil
 	}
 	problems := []string{}
 	on := map[string]bool{}
@@ -62,12 +61,23 @@ func loadConfig(root string) ([]string, []string, error) {
 			}
 		}
 	}
-	for _, optional := range optionalSections {
-		if on[optional.key] {
-			want = append(want, optional.heading)
+	return wantSections(on), problems, nil
+}
+
+// wantSections is the required sections with the switched-on optional ones in their slots.
+func wantSections(on map[string]bool) []string {
+	want := []string{}
+	for _, required := range append(append([]string{}, sections...), "") {
+		for _, optional := range optionalSections {
+			if on[optional.key] && optional.before == required {
+				want = append(want, optional.heading)
+			}
+		}
+		if required != "" {
+			want = append(want, required)
 		}
 	}
-	return want, problems, nil
+	return want
 }
 
 func isOptional(key string) bool {
