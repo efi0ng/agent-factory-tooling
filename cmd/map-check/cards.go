@@ -14,7 +14,11 @@ const mapDir = "docs/map"
 // removed.md records what was taken out of the map; it is not a card.
 var notCards = map[string]bool{"README.md": true, "removed.md": true}
 
-var sections = []string{"What it is", "Runs on", "Used by", "Touches", "Standing decisions", "Gotchas", "Removed"}
+var sections = []string{"What it is", "Runs on", "Used by", "Touches", "Gotchas", "Removed"}
+
+// retiredSection is no longer required, but a card that has it must keep it right before Gotchas, where older
+// cards put it.
+const retiredSection = "Standing decisions"
 
 var (
 	frontRe    = regexp.MustCompile(`(?s)\A---\r?\n(.*?)\r?\n---\r?\n`)

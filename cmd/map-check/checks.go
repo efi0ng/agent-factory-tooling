@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -86,6 +87,21 @@ func unacceptableCommits(root string, hashes []string) (map[string]string, error
 	return bad, nil
 }
 
+// withRetired is want with the retired section before Gotchas when the card has it.
+func withRetired(want, have []string) []string {
+	if !slices.Contains(have, retiredSection) {
+		return want
+	}
+	out := []string{}
+	for _, name := range want {
+		if name == "Gotchas" {
+			out = append(out, retiredSection)
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
 // cardProblems: index and card shape. Every card indexed, every index link a card, front matter, sections,
 // paths, links, verified.
 func cardProblems(root string, cards []Card, indexed map[string]bool, want []string) ([]string, error) {
@@ -113,8 +129,8 @@ func cardProblems(root string, cards []Card, indexed map[string]bool, want []str
 			problems = append(problems, fmt.Sprintf("%s has no front matter (paths, verified)", card.Name))
 			continue
 		}
-		if !equal(card.Sections, want) {
-			problems = append(problems, fmt.Sprintf("%s has the sections %s, not %s", card.Name, pyList(card.Sections), pyList(want)))
+		if expected := withRetired(want, card.Sections); !equal(card.Sections, expected) {
+			problems = append(problems, fmt.Sprintf("%s has the sections %s, not %s", card.Name, pyList(card.Sections), pyList(expected)))
 		}
 		for _, name := range card.empty {
 			problems = append(problems, fmt.Sprintf("%s: section %s is empty", card.Name, name))

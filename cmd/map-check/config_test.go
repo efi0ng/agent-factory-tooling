@@ -8,7 +8,7 @@ import (
 
 var (
 	quality   = append(append([]string{}, sections...), "Quality")
-	avoid     = []string{"What it is", "Runs on", "Used by", "Touches", "Standing decisions", "Gotchas", "Avoid", "Removed"}
+	avoid     = []string{"What it is", "Runs on", "Used by", "Touches", "Gotchas", "Avoid", "Removed"}
 	avoidBoth = append(append([]string{}, avoid...), "Quality")
 )
 
@@ -69,6 +69,19 @@ func TestAvoidSitsAfterGotchasBeforeRemovedWhateverTheListOrder(t *testing.T) {
 	}
 }
 
+func TestStandingDecisionsIsOptionalAtItsOldSlotOnly(t *testing.T) {
+	slot := []string{"What it is", "Runs on", "Used by", "Touches", "Standing decisions", "Gotchas", "Removed"}
+	for name, have := range map[string][]string{"without": sections, "at its slot": slot} {
+		if found := problems(t, mapOf(t, nil, have, "")); len(found) != 0 {
+			t.Errorf("%s: %q", name, found)
+		}
+	}
+	late := []string{"What it is", "Runs on", "Used by", "Touches", "Gotchas", "Standing decisions", "Removed"}
+	if found := problems(t, mapOf(t, nil, late, "")); len(found) != 2 || found[0] != wrongSections("alpha.md", late, slot) {
+		t.Errorf("after Gotchas: %q", found)
+	}
+}
+
 func TestQualitySwitchedOnIsExpectedLastAfterRemoved(t *testing.T) {
 	on := str("# optional sections\r\n\r\nsections = [\"quality\"]\r\n")
 	if found := problems(t, mapOf(t, on, quality, "")); len(found) != 0 {
@@ -78,7 +91,7 @@ func TestQualitySwitchedOnIsExpectedLastAfterRemoved(t *testing.T) {
 	if want := wrongSections("alpha.md", sections, quality); len(missing) != 2 || missing[0] != want {
 		t.Errorf("on, without Quality: %q", missing)
 	}
-	early := []string{"What it is", "Runs on", "Used by", "Touches", "Standing decisions", "Gotchas", "Quality", "Removed"}
+	early := []string{"What it is", "Runs on", "Used by", "Touches", "Gotchas", "Quality", "Removed"}
 	misplaced := problems(t, mapOf(t, on, early, ""))
 	if want := wrongSections("alpha.md", early, quality); len(misplaced) != 2 || misplaced[0] != want {
 		t.Errorf("on, Quality before Removed: %q", misplaced)
