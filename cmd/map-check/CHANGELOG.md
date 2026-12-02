@@ -1,5 +1,9 @@
 # map-check changelog
 
+## 1.3.0
+
+`docs/map/map.toml` accepts a second optional section, `avoid`: `sections = ["avoid", "quality"]`. Switched on, every card must have `## Avoid` right after `## Gotchas` (before `## Removed`), whatever the order in `map.toml`; `## Quality` stays last. Off, a card with `## Avoid` fails with the usual "has the sections ..." message. Existing maps behave as before.
+
 ## 1.2.1
 
 The source hash now covers go.mod and go.sum, so a dependency bump makes a release; adding the modules pod-pool needs changes it. This tool's behaviour is unchanged.
