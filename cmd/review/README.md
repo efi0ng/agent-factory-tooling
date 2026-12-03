@@ -37,6 +37,12 @@ The pod's image must provide `git` and an ssh client (the run needs them before 
 without them fails the run with "git is not installed on the pod image". Locally, `git` and `ssh` must be on the PATH for
 the push of the record; on Windows the key file's path is given to ssh with forward slashes.
 
+With `work_user` (optional, a user name that exists on the pod once `setup` has run) every command after `install`
+and `check` runs as that user (`setpriv`, its own groups and home): both passes, `report`, `test`, the triage's git
+fingerprint of the clone and the packing of the record. `setup`, `install` and `check` stay root, and so does the clone;
+`setup` creates the user and hands it the clone, the out folder and the model key file; a file the review uploads later is
+handed over by the review. Without it every command runs as the pod user, as before.
+
 Every limit in the file is required; an unknown key is an error. The commands run with bash in the clone and read these
 variables (paths and names, never a key's text): `REVIEW_ROOT`, `REVIEW_REPO`, `REVIEW_OUT`, `REVIEW_MODEL`,
 `REVIEW_MODEL_KEY_FILE`, `REVIEW_DEPLOY_KEY_FILE`, `REVIEW_CATCH_DIR`, `REVIEW_BASE`, `REVIEW_BRANCH`, `REVIEW_HEAD`. The
@@ -63,6 +69,7 @@ pod_cap_usd = 0.50
 work_dir = "/work/review"
 catch_dir = "test/catch"
 base_branch = "main"
+work_user = "worker"               # optional
 
 [pool]
 url = "nats://100.64.0.1:4222"

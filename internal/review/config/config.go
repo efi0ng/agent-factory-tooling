@@ -25,6 +25,7 @@ type Config struct {
 	WorkDir      string   `toml:"work_dir"`       // on the pod; every run gets a fresh folder in it
 	CatchDir     string   `toml:"catch_dir"`      // in the clone: where the catching tests go
 	BaseBranch   string   `toml:"base_branch"`    // what the branch is reviewed against: origin/<base_branch>
+	WorkUser     string   `toml:"work_user"`      // optional: the pod user the harness, report, tests and the review's own git run as; setup, install and check stay root
 	Pool         Pool     `toml:"pool"`
 	Git          Git      `toml:"git"`
 	Commands     Commands `toml:"commands"`
@@ -110,6 +111,9 @@ func (c Config) Validate() error {
 	}
 	if c.ModelCapUSD <= 0 || c.PodCapUSD <= 0 {
 		return errors.New("model_cap_usd and pod_cap_usd are needed and must be above 0")
+	}
+	if c.WorkUser != "" && !SafeName(c.WorkUser) {
+		return errors.New("work_user is a user name: letters, digits, . _ -")
 	}
 	if c.WorkDir[0] != '/' || c.CatchDir[0] == '/' {
 		return errors.New("work_dir is an absolute path on the pod and catch_dir is relative to the clone")
