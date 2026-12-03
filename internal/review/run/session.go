@@ -76,6 +76,29 @@ func (s *session) shell(script string) string {
 	return "bash -c " + podssh.Quote(s.env()+"set -o pipefail; "+script)
 }
 
+// workShell is shell run as the project's work user, with that user's home: the commands that run the branch's code or
+// the model. With no work_user it is shell. The variables are set inside, so they survive the switch.
+func (s *session) workShell(script string) string {
+	u := s.j.Config.WorkUser
+	if u == "" {
+		return s.shell(script)
+	}
+	return "setpriv --reuid=" + u + " --regid=" + u + " --init-groups env HOME=\"$(getent passwd " + u + " | cut -d: -f6)\" USER=" + u + " LOGNAME=" + u + " " + s.shell(script)
+}
+
+// handOver gives the work user a file the review uploaded after setup (setup gave it everything before).
+func (s *session) handOver(ctx context.Context, path string, data []byte) string {
+	if err := s.pod.Upload(ctx, path, data); err != nil {
+		return fmt.Sprintf("the pod could not be used (%v)", err)
+	}
+	if u := s.j.Config.WorkUser; u != "" {
+		if _, _, why := s.run(ctx, "hand over "+path, 60, "chown "+podssh.Quote(u)+" "+podssh.Quote(path)); why != "" {
+			return why
+		}
+	}
+	return ""
+}
+
 func limited(seconds int, command string) string {
 	return fmt.Sprintf("timeout -s INT %d bash -c %s", seconds, podssh.Quote(command))
 }
@@ -99,8 +122,17 @@ func (s *session) exec(ctx context.Context, command string, stdin []byte, out io
 
 // run is a stage of the job: a script run on the pod with its output kept; "" when it succeeded, else why not.
 func (s *session) run(ctx context.Context, what string, seconds int, script string) (out string, rc int, why string) {
+	return s.runIn(ctx, s.shell(script), what, seconds)
+}
+
+// runWork is run as the work user.
+func (s *session) runWork(ctx context.Context, what string, seconds int, script string) (out string, rc int, why string) {
+	return s.runIn(ctx, s.workShell(script), what, seconds)
+}
+
+func (s *session) runIn(ctx context.Context, command, what string, seconds int) (out string, rc int, why string) {
 	var buf bytes.Buffer
-	rc, lost := s.exec(ctx, s.shell(script), nil, &buf)
+	rc, lost := s.exec(ctx, command, nil, &buf)
 	switch {
 	case lost != "":
 		return buf.String(), rc, lost
@@ -158,9 +190,9 @@ func (s *session) stages(ctx context.Context) string {
 	}
 	s.harnessOut = s.last
 	s.harnessRC = s.lastRC
-	_, _, _ = s.run(ctx, "report", 60, "cd "+podssh.Quote(s.repo())+"; ("+cfg.Commands.Report+") 2>&1 | tee "+podssh.Quote(s.out(result.ReportFile)))
+	_, _, _ = s.runWork(ctx, "report", 60, "cd "+podssh.Quote(s.repo())+"; ("+cfg.Commands.Report+") 2>&1 | tee "+podssh.Quote(s.out(result.ReportFile)))
 	s.say("review: running the catching tests")
-	out, rc, why := s.run(ctx, "tests", cfg.Limits.TestS, "cd "+podssh.Quote(s.repo())+"; "+limited(cfg.Limits.TestS, cfg.Commands.Test)+" 2>&1 | tee "+podssh.Quote(s.out(result.PytestOut)))
+	out, rc, why := s.runWork(ctx, "tests", cfg.Limits.TestS, "cd "+podssh.Quote(s.repo())+"; "+limited(cfg.Limits.TestS, cfg.Commands.Test)+" 2>&1 | tee "+podssh.Quote(s.out(result.PytestOut)))
 	s.pytestOut = out
 	if strings.HasPrefix(why, "the pod could not be used") {
 		return why
@@ -172,10 +204,7 @@ func (s *session) stages(ctx context.Context) string {
 		}
 	}
 	state, _ := json.Marshal(s.meter.State())
-	if err := s.pod.Upload(ctx, s.out(result.SpendFile), state); err != nil {
-		return fmt.Sprintf("the pod could not be used (%v)", err)
-	}
-	return ""
+	return s.handOver(ctx, s.out(result.SpendFile), state)
 }
 
 // triage is the second pass over the failing tests. It must not edit: when the repository or the catching tests
@@ -183,11 +212,11 @@ func (s *session) stages(ctx context.Context) string {
 func (s *session) triage(ctx context.Context, failing []string) string {
 	cfg := s.j.Config
 	input := triageInput(s.j.TriagePrompt, s.j.Prompt, failing, s.pytestOut, s.out(result.VerdictsFile))
-	if err := s.pod.Upload(ctx, s.out("triage-input.md"), []byte(input)); err != nil {
-		return fmt.Sprintf("the pod could not be used (%v)", err)
+	if why := s.handOver(ctx, s.out("triage-input.md"), []byte(input)); why != "" {
+		return why
 	}
 	fingerprint := "cd " + podssh.Quote(s.repo()) + "; { git status --porcelain=v1 -uall | sort | sha1sum; find " + podssh.Quote(cfg.CatchDir) + " -type f -exec sha1sum {} + 2>/dev/null | sort | sha1sum; }"
-	before, _, why := s.run(ctx, "fingerprint", 60, fingerprint)
+	before, _, why := s.runWork(ctx, "fingerprint", 60, fingerprint)
 	if why != "" {
 		return why
 	}
@@ -202,13 +231,13 @@ func (s *session) triage(ctx context.Context, failing []string) string {
 	if s.lastRC != 0 {
 		s.triageNote = fmt.Sprintf("the triage pass failed (exit %d)", s.lastRC)
 	}
-	after, _, why := s.run(ctx, "fingerprint", 60, fingerprint)
+	after, _, why := s.runWork(ctx, "fingerprint", 60, fingerprint)
 	if why != "" {
 		return why
 	}
 	if before != after {
 		s.triageNote = "the pass edited the repository, so its verdicts are not used"
-		_, _, _ = s.run(ctx, "clean-up", 60, "rm -f "+podssh.Quote(s.out(result.VerdictsFile)))
+		_, _, _ = s.runWork(ctx, "clean-up", 60, "rm -f "+podssh.Quote(s.out(result.VerdictsFile)))
 	}
 	return ""
 }
@@ -230,11 +259,11 @@ func (s *session) pass(ctx context.Context, name string, seconds int, input, out
 			killers.Add(1)
 			go func() {
 				defer killers.Done()
-				s.exec(context.WithoutCancel(ctx), s.shell(killCommand(pid)), nil, io.Discard)
+				s.exec(context.WithoutCancel(ctx), s.workShell(killCommand(pid)), nil, io.Discard)
 			}()
 		}
 	}}
-	rc, lost := s.exec(ctx, s.shell(script), []byte(nil), lines)
+	rc, lost := s.exec(ctx, s.workShell(script), []byte(nil), lines)
 	killers.Wait()
 	s.last, s.lastRC = lines.String(), rc
 	if s.meter.State().Cut == name {
@@ -263,7 +292,7 @@ func (s *session) fetch(ctx context.Context) (map[string][]byte, error) {
 	script := "cd " + podssh.Quote(s.root) + " && rm -rf out/tests && mkdir -p out/tests && { [ ! -d " + podssh.Quote("repo/"+cfg.CatchDir) +
 		" ] || cp -r " + podssh.Quote("repo/"+cfg.CatchDir) + "/. out/tests/; }; rm -f out/*.pid; tar -cf - --exclude=__pycache__ -C out . 2>/dev/null"
 	var tarball bytes.Buffer
-	rc, lost := s.exec(ctx, s.shell(script), nil, &tarball)
+	rc, lost := s.exec(ctx, s.workShell(script), nil, &tarball)
 	if lost != "" || rc != 0 {
 		return nil, fmt.Errorf("%s exit %d", orElse(lost, "the pod's record could not be packed:"), rc)
 	}
