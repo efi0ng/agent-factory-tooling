@@ -1,5 +1,9 @@
 # review changelog
 
+## 0.2.0
+
+`review` takes an optional `work_user`: the pod user that runs both harness passes, `report`, `test`, the triage fingerprint (`git status` in the clone) and the packing of the record; `setup`, `install` and `check` stay root. A review file without it behaves as before. An older `review` refuses a file that has it ("unknown key"), so move the pin before adding it.
+
 ## 0.1.0
 
 First release: `review` runs a code review of a branch on a pod leased from `pod-pool`. `review run --config F --plan P --branch B --head SHA --prompt FILE --triage-prompt FILE --result FILE` requests a lease, renews it while it runs, clones the branch head into a folder of its own, runs the project's setup and a headless harness that reads the diff against the base and writes findings (evidence against the plan, correctness findings each with a catching test, push-back), runs the tests, has a second pass judge each failure (code bug or wrong test), scrubs the keys from the record, pushes it to a branch of the project's repository and releases the lease on every path. A correctness finding is confirmed only when its test failed and was judged a code bug. The model's spend is capped (the pass is stopped past the cap) and so is the lease's pod cost; the result JSON carries the counts by kind and verdict and both costs. A head whose result file exists is refused before a lease is requested. `review needed` says whether a branch adds enough code lines to be reviewed; `review rate` totals the records per plan. The model key and the repository's deploy key reach the pod only as uploaded files. Every command, limit and name comes from the project's config file (the README lists it); the file holds no key.
