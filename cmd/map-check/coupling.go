@@ -18,6 +18,23 @@ func hasAnyPrefix(name string, prefixes []string) bool {
 	return false
 }
 
+const (
+	reasonMap    = "map file"
+	reasonSynced = "synced copy"
+)
+
+// exclusion says why a changed file never asks for a card ("" when it does): the map's own files and the synced
+// copies. Coupling and lookup share it.
+func exclusion(name string) string {
+	if strings.HasPrefix(name, mapDir+"/") {
+		return reasonMap
+	}
+	if hasAnyPrefix(name, synced) {
+		return reasonSynced
+	}
+	return ""
+}
+
 // uncoupledCards are the cards (file names) whose paths hold a changed file and that the branch did not change
 // itself. Changes to the map's own files and to the synced copies never ask for a card.
 func uncoupledCards(changed []string, cards []Card) []string {
@@ -25,9 +42,10 @@ func uncoupledCards(changed []string, cards []Card) []string {
 	touched := map[string]bool{}
 	files := []string{}
 	for _, name := range changed {
-		if rest, ok := strings.CutPrefix(name, mapPrefix); ok {
-			touched[rest] = true
-		} else if !hasAnyPrefix(name, synced) {
+		switch exclusion(name) {
+		case reasonMap:
+			touched[strings.TrimPrefix(name, mapPrefix)] = true
+		case "":
 			files = append(files, name)
 		}
 	}

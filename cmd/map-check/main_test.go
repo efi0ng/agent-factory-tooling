@@ -356,3 +356,68 @@ func TestTheSuiteVersionIsTheBuildInfoMainVersionOrDevel(t *testing.T) {
 		}
 	}
 }
+
+func TestLookupNamesEveryMatchingCardOrWhyNone(t *testing.T) {
+	root, _ := soundMap(t)
+	write(t, root, "docs/map/beta.md", cardText([]string{"lib/work.py", "app/deep"}, "x", ""))
+	write(t, root, "app_other/x.py", "")
+	cards, err := loadCards(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		"tools/alpha.py":          "alpha.md",          // a file a card names
+		"app/pages.py":            "alpha.md",          // inside a folder a card names
+		"app":                     "alpha.md, beta.md", // a folder: cards inside it count too, sorted
+		"app/deep":                "alpha.md, beta.md", // both cover it
+		"app_other":               "no card",           // not on the "/" boundary
+		"app_other/x.py":          "no card",
+		"lib":                     "beta.md",
+		"docs/guide.md":           "no card",
+		"docs/map":                "excluded (map file)",
+		"docs/map/alpha.md":       "excluded (map file)",
+		".opencode/skills/x":      "excluded (synced copy)",
+		".skillshare/skills.lock": "excluded (synced copy)",
+	} {
+		if got := lookupAnswer(path, cards); got != want {
+			t.Errorf("%s: got %q, want %q", path, got, want)
+		}
+		// Lookup and coupling agree on what never asks for a card.
+		if excluded := strings.HasPrefix(want, "excluded"); excluded != (exclusion(path+"/") != "") {
+			t.Errorf("%s: lookup and coupling disagree", path)
+		}
+		if strings.HasPrefix(want, "excluded") && len(uncoupledCards([]string{path + "/x"}, cards)) != 0 {
+			t.Errorf("%s: coupling asks for a card", path)
+		}
+	}
+}
+
+func TestLookupCommandLineFormatNormalisingAndErrors(t *testing.T) {
+	root, _ := soundMap(t)
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ := runMain("lookup", "--root", root, `tools\alpha.py`, "./lib/work.py", filepath.Join(abs, "app", "pages.py"), "docs/guide.md", "app/")
+	want := "tools/alpha.py: alpha.md\nlib/work.py: beta.md\napp/pages.py: alpha.md\ndocs/guide.md: no card\napp: alpha.md\n"
+	if code != 0 || out != want {
+		t.Fatalf("got %d %q, want %q", code, out, want)
+	}
+	if strings.Contains(out, "None known") || strings.Contains(out, "paths:") {
+		t.Errorf("card text printed: %q", out)
+	}
+	outside := filepath.Join(filepath.Dir(abs), "elsewhere.py")
+	for _, args := range [][]string{{"lookup", "--root", root}, {"lookup", "--root", root, "../x.py"}, {"lookup", "--root", root, outside}} {
+		if code, _, errs := runMain(args...); code != 2 || !strings.Contains(errs, "map-check:") {
+			t.Errorf("%v: exit %d %q, want 2", args, code, errs)
+		}
+	}
+}
+
+func TestLookupReadsTheCardsAsTheyAreOnDiskNow(t *testing.T) {
+	root, _ := soundMap(t)
+	write(t, root, "docs/map/beta.md", cardText([]string{"lib/work.py", "tools/alpha.py"}, "x", ""))
+	if code, out, _ := runMain("lookup", "--root", root, "tools/alpha.py"); code != 0 || out != "tools/alpha.py: alpha.md, beta.md\n" {
+		t.Fatalf("got %d %q", code, out)
+	}
+}
