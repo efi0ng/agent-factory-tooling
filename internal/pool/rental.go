@@ -26,6 +26,10 @@ type Endpoint struct {
 	Name   string   `toml:"name"`    // "runpod" or "vast"
 	KeyEnv string   `toml:"key_env"` // the key is read from this variable, never from the file
 	Cards  []string `toml:"cards"`   // as the provider spells them
+	// LaunchMode is how "vast" pods are launched: "ssh_direc" (the default) is Vast's SSH launcher, which installs the
+	// pod's SSH server; "args" runs the boot script as the image's entrypoint with the pool's own SSH server, for an
+	// image that already holds one. Not for "runpod".
+	LaunchMode string `toml:"launch_mode"`
 }
 
 // Validate refuses a rental with any value left out.
@@ -55,6 +59,9 @@ func (r *Rental) Validate() error {
 	for _, e := range r.Providers {
 		if e.Name == "" || e.KeyEnv == "" || len(e.Cards) == 0 {
 			return fmt.Errorf("rental.providers: %q needs a name, a key_env and cards", e.Name)
+		}
+		if e.LaunchMode != "" && e.Name != "vast" {
+			return fmt.Errorf("rental.providers: launch_mode is for \"vast\" only, not %q", e.Name)
 		}
 	}
 	return nil

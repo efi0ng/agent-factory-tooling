@@ -42,14 +42,25 @@ func UnmarkCommand() string { return fmt.Sprintf("rm -f %s/lease", Dir) }
 // KeysVariable is the environment variable that carries the SSH keys (base64, one per line) a pod lets in.
 const KeysVariable = "POOL_SSH_KEYS_B64"
 
+// installIfMissing installs curl, and the SSH server when asked, with apt only for what the image lacks: an image that
+// holds them boots with no apt-get update, which is a download from a third party.
+func installIfMissing(withSSHD bool) string {
+	have, pkgs := "command -v curl >/dev/null 2>&1", "curl ca-certificates"
+	if withSSHD {
+		have, pkgs = "command -v sshd >/dev/null 2>&1 && "+have, "openssh-server "+pkgs
+	}
+	return "{ " + have + " || { apt-get update -qq && apt-get install -y -qq --no-install-recommends " + pkgs + "; }; }"
+}
+
 // Boot is the pod's start script. ownSSH is false for a provider that runs the SSH server and installs the keys itself.
 // It leaves curl in place for the watchdog, and when it runs the SSH server it stays up (the container's main process).
+// It installs only what the image lacks.
 func Boot(ownSSH bool) string {
 	if !ownSSH {
-		return "export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends curl ca-certificates"
+		return "export DEBIAN_FRONTEND=noninteractive; " + installIfMissing(false)
 	}
 	return `export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq && apt-get install -y -qq --no-install-recommends openssh-server curl ca-certificates \
+` + installIfMissing(true) + ` \
   && mkdir -p /root/.ssh /run/sshd && echo "$` + KeysVariable + `" | base64 -d > /root/.ssh/authorized_keys \
   && chmod 600 /root/.ssh/authorized_keys && ssh-keygen -A \
   && /usr/sbin/sshd -o PasswordAuthentication=no -o PermitRootLogin=prohibit-password

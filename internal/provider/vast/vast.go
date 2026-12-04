@@ -15,6 +15,7 @@ import (
 	"github.com/efi0ng/agent-factory-tooling/internal/podssh"
 	"github.com/efi0ng/agent-factory-tooling/internal/provider"
 	"github.com/efi0ng/agent-factory-tooling/internal/provider/rest"
+	"github.com/efi0ng/agent-factory-tooling/internal/watchdog"
 )
 
 // BaseURL is Vast.ai's API.
@@ -30,17 +31,40 @@ const selfRemoval = `  vast_id=$(pod_env CONTAINER_ID); vast_key=$(pod_env CONTA
 // stopped are the statuses of an instance that will not come up.
 var stopped = map[string]bool{"exited": true, "stopped": true, "offline": true}
 
-// API is Vast.ai with one account key.
-type API struct{ c *rest.Client }
+// Launch modes. ModeSSH is Vast's SSH launcher: it runs the SSH server and the keys, and onstart is its hook. ModeArgs
+// is entrypoint mode: the image's entrypoint is given the boot script and the pod runs its own SSH server, as on RunPod,
+// so an image that already holds sshd boots with no download.
+const (
+	ModeSSH  = "ssh_direc"
+	ModeArgs = "args"
+)
 
-// New is Vast.ai at base (BaseURL, or a test's server).
-func New(base, key string) *API { return &API{rest.New(base, key, "Vast.ai")} }
+// API is Vast.ai with one account key.
+type API struct {
+	c    *rest.Client
+	mode string
+}
+
+// New is Vast.ai at base (BaseURL, or a test's server), in ModeSSH.
+func New(base, key string) *API { return &API{c: rest.New(base, key, "Vast.ai"), mode: ModeSSH} }
+
+// SetLaunchMode picks how pods are launched; "" keeps the default, ModeSSH.
+func (a *API) SetLaunchMode(mode string) error {
+	switch mode {
+	case "":
+	case ModeSSH, ModeArgs:
+		a.mode = mode
+	default:
+		return fmt.Errorf("launch_mode %q is not %q or %q", mode, ModeSSH, ModeArgs)
+	}
+	return nil
+}
 
 // Rest is the HTTP client, for a test to adjust.
 func (a *API) Rest() *rest.Client { return a.c }
 
 func (a *API) Name() string        { return "vast" }
-func (a *API) OwnSSH() bool        { return false }
+func (a *API) OwnSSH() bool        { return a.mode == ModeArgs }
 func (a *API) SelfRemoval() string { return selfRemoval }
 
 // query asks Vast for what we would rent: free, verified data-centre single-card listings of the allowed cards, with
@@ -83,11 +107,23 @@ func (a *API) Offers(ctx context.Context, w provider.Want) ([]provider.Offer, er
 	return offers, nil
 }
 
-func (a *API) Create(ctx context.Context, o provider.Offer, s provider.Spec) (string, error) {
-	body := map[string]any{
-		"client_id": "me", "label": s.Name, "image": s.Image, "disk": s.DiskGB, "runtype": "ssh_direc",
-		"onstart": s.Boot, "env": map[string]string{"NVIDIA_DRIVER_CAPABILITIES": "all"},
+// createBody is the create request: the boot script is the SSH launcher's onstart hook in ModeSSH, and the arguments
+// the image's entrypoint runs in ModeArgs, where "-p 22:22" is Vast's way to map the port and the pod's own sshd takes
+// the keys from the environment.
+func (a *API) createBody(s provider.Spec) map[string]any {
+	body := map[string]any{"client_id": "me", "label": s.Name, "image": s.Image, "disk": s.DiskGB, "runtype": a.mode}
+	if a.mode == ModeArgs {
+		body["args"] = []string{"bash", "-c", s.Boot}
+		body["env"] = map[string]string{"NVIDIA_DRIVER_CAPABILITIES": "all", "-p 22:22": "1", watchdog.KeysVariable: s.KeysB64}
+		return body
 	}
+	body["onstart"] = s.Boot
+	body["env"] = map[string]string{"NVIDIA_DRIVER_CAPABILITIES": "all"}
+	return body
+}
+
+func (a *API) Create(ctx context.Context, o provider.Offer, s provider.Spec) (string, error) {
+	body := a.createBody(s)
 	var out struct {
 		Contract int `json:"new_contract"`
 	}
@@ -99,6 +135,9 @@ func (a *API) Create(ctx context.Context, o provider.Offer, s provider.Spec) (st
 	}
 	id := strconv.Itoa(out.Contract)
 	for _, key := range s.PublicKeys {
+		if a.mode != ModeSSH {
+			break
+		}
 		if _, err := a.c.Do(ctx, http.MethodPost, "/instances/"+id+"/ssh/", map[string]string{"ssh_key": key}, nil); err != nil {
 			_ = a.Remove(context.WithoutCancel(ctx), id)
 			return "", err
