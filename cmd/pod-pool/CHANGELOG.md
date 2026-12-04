@@ -1,5 +1,9 @@
 # pod-pool changelog
 
+## 0.2.0
+
+A `[[rental.providers]]` entry for "vast" takes an optional `launch_mode`: "ssh_direc" (the default; the create request is unchanged) or "args", which rents in entrypoint mode (the boot script as the image entrypoint's arguments, port 22 mapped, the pool's own sshd, as on RunPod). The start script now runs apt-get only for what the image lacks (sshd, curl), so an image that holds them boots with no download. An older pod-pool refuses a file with `launch_mode` ("unknown key"), so move the pin before adding it.
+
 ## 0.1.0
 
 First release: `pod-pool` leases rented pods one holder at a time over NATS. `serve --config F` connects to a JetStream broker, owns a key-value bucket of pods and leases and answers `pods.request` (waits until a pod is granted or the wait limit passes), `pods.renew`, `pods.mine`, `pods.release` and `pods.list`; `list [--json]` prints the pods; `broker-config --config F --out DIR` writes a nats-server config with three accounts (the pool, agents, a read-only monitor) and their logins. It rents on RunPod (Secure Cloud) and Vast.ai with its own clients: the cheapest allowed card at or under `max_price_per_hour`, named with the config's prefix, and it removes only pods with that prefix. It reaches its pods over SSH in pure Go (a pod's host key is taken on first contact and a changed one is refused) and puts on each a watchdog that removes the pod, with the pod's own credentials, after `idle_minutes` without a lease and at `cap_hours` whatever else happens. `list --provider` reads the providers directly (no broker) and `sweep` removes every pod with the prefix through them. Every limit, name and provider key variable comes from the project's config file (`[rental]`); the file holds no key.

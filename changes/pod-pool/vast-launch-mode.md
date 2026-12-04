@@ -1,2 +1,0 @@
-MINOR
-A `[[rental.providers]]` entry for "vast" takes an optional `launch_mode`: "ssh_direc" (the default; the create request is unchanged) or "args", which rents in entrypoint mode (the boot script as the image entrypoint's arguments, port 22 mapped, the pool's own sshd, as on RunPod). The start script now runs apt-get only for what the image lacks (sshd, curl), so an image that holds them boots with no download. An older pod-pool refuses a file with `launch_mode` ("unknown key"), so move the pin before adding it.
