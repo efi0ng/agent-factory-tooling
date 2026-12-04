@@ -43,7 +43,11 @@ func providersFromConfig(cfg pool.Config, withSSH bool, log *slog.Logger) ([]poo
 		case "runpod":
 			api = runpod.New(runpod.BaseURL, key)
 		case "vast":
-			api = vast.New(vast.BaseURL, key)
+			v := vast.New(vast.BaseURL, key)
+			if err := v.SetLaunchMode(e.LaunchMode); err != nil {
+				return nil, fmt.Errorf("rental.providers: %w", err)
+			}
+			api = v
 		default:
 			return nil, errors.New(`rental.providers: name must be "runpod" or "vast"`)
 		}

@@ -2,6 +2,7 @@ package provider_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"github.com/efi0ng/agent-factory-tooling/internal/podssh/sshtest"
 	"github.com/efi0ng/agent-factory-tooling/internal/pool"
 	"github.com/efi0ng/agent-factory-tooling/internal/provider"
+	"github.com/efi0ng/agent-factory-tooling/internal/provider/vast"
 )
 
 // listing is a provider API that lists given pods and records what it is asked to remove.
@@ -161,5 +163,46 @@ func TestAPodWhoseHostKeyChangedIsRefused(t *testing.T) {
 	}
 	if got := other.Commands(); len(got) != 0 {
 		t.Fatalf("the other machine was sent %v", got)
+	}
+}
+
+// Claim: Vast.ai pods are created as before unless launch_mode is "args": the SSH launcher with onstart and a key
+// posted per public key by default, and in "args" mode the boot as the entrypoint's arguments with port 22 mapped, the
+// keys in the environment, no onstart and no key posted. A launch mode that is not known is refused.
+func TestVastLaunchModeChoosesTheCreateRequest(t *testing.T) {
+	for _, mode := range []string{"", "ssh_direc", "args"} {
+		t.Run("mode="+mode, func(t *testing.T) {
+			r, c := rental(t, "vast", card{"card-a", 0.50})
+			api := r.API.(*vast.API)
+			if err := api.SetLaunchMode(mode); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.Rent(context.Background(), prefix+"1"); err != nil {
+				t.Fatal(err)
+			}
+			created, _, _ := c.snapshot()
+			var got struct {
+				Runtype string
+				Onstart string
+				Args    []string
+				Env     map[string]string
+			}
+			if err := json.Unmarshal([]byte(created[0]), &got); err != nil {
+				t.Fatal(err)
+			}
+			if mode != "args" {
+				if got.Runtype != "ssh_direc" || got.Onstart == "" || got.Args != nil || got.Env["-p 22:22"] != "" || c.keysPosted() != 2 {
+					t.Fatalf("default request changed: %s (keys posted %d)", created[0], c.keysPosted())
+				}
+				return
+			}
+			if got.Runtype != "args" || got.Onstart != "" || len(got.Args) != 3 || got.Args[0] != "bash" || got.Args[1] != "-c" ||
+				!strings.Contains(got.Args[2], "sshd") || got.Env["-p 22:22"] != "1" || got.Env["POOL_SSH_KEYS_B64"] == "" || c.keysPosted() != 0 {
+				t.Fatalf("args request wrong: %s (keys posted %d)", created[0], c.keysPosted())
+			}
+		})
+	}
+	if err := vast.New("http://unused", "k").SetLaunchMode("jupyter"); err == nil {
+		t.Fatal("an unknown launch mode was accepted")
 	}
 }

@@ -39,17 +39,18 @@ type cloud struct {
 	srv  *httptest.Server
 	ssh  *sshtest.Server
 
-	mu      sync.Mutex
-	cards   []card
-	podCost float64 // what the pod it makes charges; 0: the card's price
-	pods    map[string]string
-	prices  map[string]float64
-	other   map[string]string // pods of the account that are not the pool's
-	created []string          // the create request's body, one per pod
-	asked   []string          // the card each create asked for
-	removed []string
-	auths   []string
-	bodies  []string
+	mu       sync.Mutex
+	cards    []card
+	podCost  float64 // what the pod it makes charges; 0: the card's price
+	pods     map[string]string
+	prices   map[string]float64
+	other    map[string]string // pods of the account that are not the pool's
+	created  []string          // the create request's body, one per pod
+	asked    []string          // the card each create asked for
+	removed  []string
+	auths    []string
+	bodies   []string
+	keyPosts int // Vast.ai: public keys posted to an instance
 }
 
 func newCloud(t *testing.T, kind string, ssh *sshtest.Server, cards ...card) *cloud {
@@ -113,6 +114,7 @@ func (c *cloud) handle(w http.ResponseWriter, r *http.Request) {
 		contract, _ := strconv.Atoi(id)
 		reply(map[string]any{"new_contract": contract})
 	case c.kind == "vast" && r.Method == "POST" && strings.HasSuffix(path, "/ssh/"):
+		c.keyPosts++
 		reply(map[string]any{"success": true})
 	case c.kind == "vast" && r.Method == "GET" && path == "/instances/":
 		var instances []map[string]any
@@ -127,6 +129,12 @@ func (c *cloud) handle(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, fmt.Sprintf("unexpected %s %s", r.Method, path), http.StatusNotFound)
 	}
+}
+
+func (c *cloud) keysPosted() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.keyPosts
 }
 
 func (c *cloud) all() map[string]string {

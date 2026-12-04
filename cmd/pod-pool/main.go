@@ -23,6 +23,7 @@
 //	name = "runpod"                         # "runpod" or "vast"
 //	key_env = "RUNPOD_API_KEY_FOR_POOL"     # the variable holding the account key; the file never holds a key
 //	cards = ["NVIDIA GeForce RTX 4090"]     # as the provider spells them
+//	launch_mode = "ssh_direc"               # vast only: "args" boots an image that holds sshd, with the pool's own sshd
 //
 //	[broker]
 //	listen = "100.64.0.1:4222"            # broker-config: where the broker binds
