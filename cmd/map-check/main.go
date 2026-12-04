@@ -27,7 +27,7 @@ func versionLine() string {
 	return fmt.Sprintf("map-check v%s (agent-factory-tooling %s)", Version, suiteVersion(info, ok))
 }
 
-const usage = "usage: map-check check | coupling --base REF | cards --json | --version   (each takes --root DIR)"
+const usage = "usage: map-check check | coupling --base REF | cards --json | lookup [--root DIR] PATH... | --version   (each takes --root DIR)"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -50,7 +50,7 @@ func run(args []string, out, errs io.Writer) int {
 	if err := flags.Parse(args[1:]); err != nil {
 		return 2
 	}
-	code, err := dispatch(args[0], *root, *base, *asJSON, out)
+	code, err := dispatch(args[0], *root, *base, *asJSON, flags.Args(), out)
 	if err != nil {
 		fmt.Fprintf(errs, "map-check: %v\n", err)
 		return 2
@@ -58,7 +58,7 @@ func run(args []string, out, errs io.Writer) int {
 	return code
 }
 
-func dispatch(command, root, base string, asJSON bool, out io.Writer) (int, error) {
+func dispatch(command, root, base string, asJSON bool, paths []string, out io.Writer) (int, error) {
 	switch command {
 	case "check":
 		return check(root, out)
@@ -67,6 +67,8 @@ func dispatch(command, root, base string, asJSON bool, out io.Writer) (int, erro
 			return 0, fmt.Errorf("coupling needs --base REF")
 		}
 		return coupling(root, base, out)
+	case "lookup":
+		return lookup(root, paths, out)
 	case "cards":
 		if !asJSON {
 			return 0, fmt.Errorf("cards needs --json")
