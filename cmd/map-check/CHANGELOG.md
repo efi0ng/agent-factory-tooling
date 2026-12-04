@@ -1,5 +1,9 @@
 # map-check changelog
 
+## 1.5.0
+
+Adds `map-check lookup [--root DIR] PATH...`: for each path, prints the cards whose `paths:` cover it (a directory also matches cards whose paths lie inside it), `no card`, or `excluded (map file|synced copy)` for paths coupling never asks a card for. Reads the cards fresh on every call; prints no card text. A path outside --root exits 2.
+
 ## 1.4.0
 
 A card no longer needs `## Standing decisions`. One that has it still passes when it sits right before `## Gotchas`; anywhere else it fails with the usual "has the sections ..." message. Maps whose cards all have the section behave as before. Version floor for cards without it: 1.4.0.
