@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -103,5 +104,60 @@ func TestGeneratedConfigSeparatesThePoolAgentsAndTheMonitor(t *testing.T) {
 	}
 	if mine, err := call(agent, pool.SubjectMine, lease); err != nil || mine.State != "held" {
 		t.Errorf("the lease did not stay held: %+v %v", mine, err)
+	}
+}
+
+// Claim: with the auth callout set, every static login still connects (the callout is never asked: nothing answers it
+// here, so a login that went through it would be refused), and the serve and driver logins hold exactly their rights:
+// the driver publishes token requests and hears written events, nothing else; serve is the only one that relays.
+func TestCalloutKeepsEveryStaticLoginAndServeAndDriverHoldTheirRights(t *testing.T) {
+	dir := t.TempDir()
+	if err := brokerconf.Write(dir, pool.Broker{Listen: "127.0.0.1:-1", StoreDir: filepath.Join(dir, "js")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if seed, err := os.ReadFile(filepath.Join(dir, brokerconf.IssuerSeedFile)); err != nil || len(seed) < 50 {
+		t.Fatalf("issuer seed file: %q %v", seed, err)
+	}
+	srv := pooltest.Server(t, filepath.Join(dir, brokerconf.ConfigFile))
+	denied := make(chan error, 10)
+	login := func(file string) *nats.Conn {
+		c, err := brokerconf.LoadCredentials(filepath.Join(dir, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pooltest.Connect(t, srv, nats.UserInfo(c.User, c.Password),
+			nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) { denied <- err }))
+	}
+	for _, file := range []string{brokerconf.PoolCred, brokerconf.AgentCred, brokerconf.MonitorCred} {
+		login(file)
+	}
+	serve, driver := login(brokerconf.ServeCred), login(brokerconf.DriverCred)
+
+	requests, _ := serve.SubscribeSync("cistore.token.request")
+	jobs, _ := serve.SubscribeSync("cistore.job.*.link")
+	written, _ := driver.SubscribeSync("cistore.written.>")
+	serve.Flush()
+	driver.Flush()
+	driver.Publish("cistore.token.request", []byte("t"))
+	serve.Publish("cistore.written.a.b", []byte("w"))
+	driver.Publish("cistore.job.x.link", []byte("no"))
+	driver.Publish("cistore.written.x", []byte("no"))
+	driver.Flush()
+	if m, err := requests.NextMsg(2 * time.Second); err != nil || string(m.Data) != "t" {
+		t.Errorf("serve did not get the token request: %v", err)
+	}
+	if m, err := written.NextMsg(2 * time.Second); err != nil || string(m.Data) != "w" {
+		t.Errorf("the driver did not hear written: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := <-denied; !strings.Contains(strings.ToLower(err.Error()), "permissions violation") {
+			t.Errorf("denial %d: %v", i, err)
+		}
+	}
+	if m, err := jobs.NextMsg(200 * time.Millisecond); err == nil {
+		t.Errorf("the driver reached a job subject: %s", m.Subject)
+	}
+	if m, err := written.NextMsg(200 * time.Millisecond); err == nil {
+		t.Errorf("the driver published a written event: %s", m.Subject)
 	}
 }

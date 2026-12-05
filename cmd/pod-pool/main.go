@@ -132,6 +132,7 @@ func brokerConfig(args []string, out, errs io.Writer) error {
 	if err := brokerconf.Write(*dir, cfg.Broker, nil); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "wrote %s and the logins %s, %s and %s in %s\n", brokerconf.ConfigFile, brokerconf.PoolCred, brokerconf.AgentCred, brokerconf.MonitorCred, *dir)
+	fmt.Fprintf(out, "wrote %s, the logins %s, %s, %s, %s and %s, and %s in %s\n", brokerconf.ConfigFile, brokerconf.PoolCred, brokerconf.AgentCred,
+		brokerconf.MonitorCred, brokerconf.ServeCred, brokerconf.DriverCred, brokerconf.IssuerSeedFile, *dir)
 	return nil
 }

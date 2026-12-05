@@ -31,6 +31,8 @@ const usage = `usage: cistore <command> [args] [--config FILE] [--secrets-file F
   sync PREFIX FOLDER [--only GLOBS]       download what is missing or changed (GLOBS: comma separated, matched against the name under PREFIX)
   presign put|get KEY --ttl DURATION      print a URL that allows that one call (DURATION such as 15m, at most 168h)
   wait KEY --timeout SECONDS              wait for KEY to exist, polling at most once every 10 s
+  serve                                   run the job broker service on the CI box (see README)
+  token --kind KIND --job ID --out FILE [--ttl D]  ask serve for a job's token and Tailscale key, written to FILE (mode 0600)
   --version
 --config: the file naming the four keys (default tools/cistore.toml under the current directory), see README.
 --secrets-file: a file holding the key values (repeatable, a later one wins); else the files SECRETS_FILES names
@@ -62,6 +64,8 @@ type app struct {
 	environ   []string // the process environment
 	home      string
 	waiter    Waiter
+	now       func() time.Time // serve's clock; time.Now when nil
+	ready     func()           // called once serve is subscribed
 }
 
 func main() {
@@ -81,7 +85,7 @@ func (a *app) run(args []string) int {
 	}
 	commands := map[string]func([]string) error{
 		"put": a.put, "put-dir": a.putDir, "get": a.get, "list": a.list, "sync": a.sync,
-		"presign": a.presign, "wait": a.wait,
+		"presign": a.presign, "wait": a.wait, "serve": a.serve, "token": a.token,
 	}
 	command, ok := commands[args[0]]
 	if !ok {
@@ -141,35 +145,46 @@ func newFlags(name string) (*flag.FlagSet, *common) {
 	return fs, c
 }
 
-// keyNames is the project's config: which key of the secrets files holds each setting.
-type keyNames struct {
+// config is the project's config: which key of the secrets files holds each setting, and for `serve` and `token`
+// where the broker is and how a job's token is made. Only names, paths and addresses: no value of a secret.
+type config struct {
 	Keys struct {
 		Endpoint string `toml:"endpoint"`
 		Bucket   string `toml:"bucket"`
 		KeyID    string `toml:"key_id"`
 		Secret   string `toml:"secret"`
 	} `toml:"keys"`
+	Broker struct {
+		URL               string `toml:"url"`
+		ServeCredentials  string `toml:"serve_credentials"`
+		DriverCredentials string `toml:"driver_credentials"`
+	} `toml:"broker"`
+	Serve struct {
+		IssuerSeedFile string   `toml:"issuer_seed_file"`
+		FolderPrefix   string   `toml:"folder_prefix"`
+		Kinds          []string `toml:"kinds"`
+		PodTag         string   `toml:"pod_tag"`
+		TailscaleAPI   string   `toml:"tailscale_api"`
+		ClientID       string   `toml:"client_id"`     // the secrets key holding the pod OAuth client's id
+		ClientSecret   string   `toml:"client_secret"` // ... and its secret
+	} `toml:"serve"`
 }
 
 const defaultConfig = "tools/cistore.toml"
 
-func loadKeyNames(path string) (keyNames, error) {
+func loadConfig(path string) (config, error) {
 	if path == "" {
 		path = defaultConfig
 	}
-	var names keyNames
-	meta, err := toml.DecodeFile(path, &names)
+	var cfg config
+	meta, err := toml.DecodeFile(path, &cfg)
 	if err != nil {
-		return names, usageErr("config %s: %s", path, tomlReason(err))
+		return cfg, usageErr("config %s: %s", path, tomlReason(err))
 	}
 	if u := meta.Undecoded(); len(u) > 0 {
-		return names, usageErr("config %s: unknown key %s", path, u[0])
+		return cfg, usageErr("config %s: unknown key %s", path, u[0])
 	}
-	k := names.Keys
-	if k.Endpoint == "" || k.Bucket == "" || k.KeyID == "" || k.Secret == "" {
-		return names, usageErr("config %s: [keys] needs endpoint, bucket, key_id and secret", path)
-	}
-	return names, nil
+	return cfg, nil
 }
 
 func tomlReason(err error) string {
@@ -183,12 +198,8 @@ func tomlReason(err error) string {
 	return "cannot be read"
 }
 
-// open reads the config and the secrets files now (each call, so a key written later is seen) and returns a client.
-func (a *app) open(c *common) (*s3.Client, error) {
-	names, err := loadKeyNames(c.config)
-	if err != nil {
-		return nil, err
-	}
+// secrets reads the secrets files now (each call, so a key written later is seen).
+func (a *app) secrets(c *common) (map[string]string, error) {
 	var paths []string
 	if len(c.secrets) > 0 {
 		for _, p := range c.secrets {
@@ -210,21 +221,46 @@ func (a *app) open(c *common) (*s3.Client, error) {
 	if err != nil {
 		return nil, usageErr("%v", err)
 	}
-	get := func(name string) (string, error) {
+	return values, nil
+}
+
+// secretValues returns the values of the named keys, each of which must be set.
+func secretValues(values map[string]string, names ...string) ([]string, error) {
+	out := make([]string, len(names))
+	for i, name := range names {
 		if values[name] == "" {
-			return "", usageErr("%s is missing from the secrets files", name)
+			return nil, usageErr("%s is missing from the secrets files", name)
 		}
-		return values[name], nil
+		out[i] = values[name]
 	}
-	var v [4]string
-	for i, name := range []string{names.Keys.Endpoint, names.Keys.Bucket, names.Keys.KeyID, names.Keys.Secret} {
-		if v[i], err = get(name); err != nil {
-			return nil, err
-		}
+	return out, nil
+}
+
+// open reads the config and the secrets files now and returns a bucket client.
+func (a *app) open(c *common) (*s3.Client, error) {
+	cfg, err := loadConfig(c.config)
+	if err != nil {
+		return nil, err
+	}
+	return a.openWith(c, cfg)
+}
+
+func (a *app) openWith(c *common, cfg config) (*s3.Client, error) {
+	k := cfg.Keys
+	if k.Endpoint == "" || k.Bucket == "" || k.KeyID == "" || k.Secret == "" {
+		return nil, usageErr("config: [keys] needs endpoint, bucket, key_id and secret")
+	}
+	values, err := a.secrets(c)
+	if err != nil {
+		return nil, err
+	}
+	v, err := secretValues(values, k.Endpoint, k.Bucket, k.KeyID, k.Secret)
+	if err != nil {
+		return nil, err
 	}
 	client, err := s3.New(v[0], v[1], sigv4.Creds{KeyID: v[2], Secret: v[3]})
 	if err != nil {
-		return nil, usageErr("%s: %v", names.Keys.Endpoint, err)
+		return nil, usageErr("%s: %v", k.Endpoint, err)
 	}
 	return client, nil
 }

@@ -1,9 +1,11 @@
-// Package brokerconf writes the pool's nats-server config: three accounts that see nothing of each other except the
+// Package brokerconf writes the pool's nats-server config: accounts that see nothing of each other except the
 // services CI exports by name, and a login each with its credentials.
 //
-//	CI       the pool service; the only account with JetStream, so the only one that can reach the bucket
-//	AGENT    calls pods.request, pods.renew, pods.mine and pods.release
-//	MONITOR  calls pods.list and nothing else
+//	CI            the pool service; the only account with JetStream, so the only one that can reach the bucket
+//	AGENT         calls pods.request, pods.renew, pods.mine and pods.release
+//	MONITOR       calls pods.list and nothing else
+//	CISTORE_JOBS  cistore's: its `serve` login, the drivers' login and, through the auth callout, one short-lived user
+//	              per job token (see cmd/cistore). Every login above is an auth_user: it never goes through the callout.
 package brokerconf
 
 import (
@@ -18,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nats-io/nkeys"
+
 	"github.com/efi0ng/agent-factory-tooling/internal/pool"
 )
 
@@ -27,7 +31,14 @@ const (
 	PoolCred    = "pool.json"
 	AgentCred   = "agent.json"
 	MonitorCred = "monitor.json"
+	ServeCred   = "serve.json"
+	DriverCred  = "driver.json"
+	// IssuerSeedFile holds the seed of the key that signs the auth callout's answers, for `cistore serve` only.
+	IssuerSeedFile = "cistore-issuer.seed"
 )
+
+// JobsAccount is the account job users are put in by the callout.
+const JobsAccount = "CISTORE_JOBS"
 
 // Credentials is one login.
 type Credentials struct {
@@ -48,25 +59,49 @@ func LoadCredentials(path string) (Credentials, error) {
 	return c, nil
 }
 
-// Logins are the three logins, with fresh passwords.
-type Logins struct{ Pool, Agent, Monitor Credentials }
+// Logins are the static logins, with fresh passwords, and the seed of the callout's issuer key.
+type Logins struct {
+	Pool, Agent, Monitor, Serve, Driver Credentials
+	IssuerSeed                          string
+}
 
-// NewLogins makes the logins; passwords come from r (crypto/rand when nil).
+// NewLogins makes the logins and the issuer key; passwords and the key come from r (crypto/rand when nil).
 func NewLogins(r io.Reader) (Logins, error) {
 	if r == nil {
 		r = rand.Reader
 	}
 	var l Logins
-	for _, c := range []*Credentials{&l.Pool, &l.Agent, &l.Monitor} {
+	for _, c := range []*Credentials{&l.Pool, &l.Agent, &l.Monitor, &l.Serve, &l.Driver} {
 		raw := make([]byte, 24)
 		if _, err := io.ReadFull(r, raw); err != nil {
 			return l, err
 		}
 		c.Password = hex.EncodeToString(raw)
 	}
-	l.Pool.User, l.Agent.User, l.Monitor.User = "pool", "agent", "monitor"
+	l.Pool.User, l.Agent.User, l.Monitor.User, l.Serve.User, l.Driver.User = "pool", "agent", "monitor", "serve", "driver"
+	raw := make([]byte, 32)
+	if _, err := io.ReadFull(r, raw); err != nil {
+		return l, err
+	}
+	kp, err := nkeys.FromRawSeed(nkeys.PrefixByteAccount, raw)
+	if err != nil {
+		return l, err
+	}
+	seed, err := kp.Seed()
+	if err != nil {
+		return l, err
+	}
+	l.IssuerSeed = string(seed)
 	return l, nil
 }
+
+// cistore's subjects. serve takes the token requests, each job's link and written subjects, and answers the callout;
+// a driver asks for tokens and hears every written; a job's own user is granted by serve.
+const (
+	subjectCallout = "$SYS.REQ.USER.AUTH"
+	subjectToken   = "cistore.token.request"
+	subjectWritten = "cistore.written.>"
+)
 
 // agentServices and monitorServices are what CI exports to each account.
 var (
@@ -121,11 +156,24 @@ func Text(b pool.Broker, l Logins) (string, error) {
 	fmt.Fprintf(&out, "accounts {\n  CI {\n    jetstream: enabled\n    users = [{user: %q, password: %q, permissions: {publish: {allow: %s}, subscribe: {allow: %s}, allow_responses: true}}]\n    exports = [%s]\n  }\n",
 		l.Pool.User, l.Pool.Password, list(poolPublish()), list(append([]string{"_INBOX.>"}, pool.Services...)), strings.Join(exports, ", "))
 	fmt.Fprintf(&out, "  AGENT {\n    users = [{user: %q, password: %q}]\n    imports = [%s]\n  }\n", l.Agent.User, l.Agent.Password, strings.Join(agentImports, ", "))
-	fmt.Fprintf(&out, "  MONITOR {\n    users = [{user: %q, password: %q}]\n    imports = [%s]\n  }\n}\n", l.Monitor.User, l.Monitor.Password, strings.Join(monitorImports, ", "))
+	fmt.Fprintf(&out, "  MONITOR {\n    users = [{user: %q, password: %q}]\n    imports = [%s]\n  }\n", l.Monitor.User, l.Monitor.Password, strings.Join(monitorImports, ", "))
+	serve := fmt.Sprintf("{user: %q, password: %q, permissions: {publish: {allow: %s}, subscribe: {allow: %s}, allow_responses: true}}",
+		l.Serve.User, l.Serve.Password, list([]string{subjectWritten}),
+		list([]string{subjectCallout, subjectToken, "cistore.job.*.link", "cistore.job.*.written"}))
+	driver := fmt.Sprintf("{user: %q, password: %q, permissions: {publish: {allow: %s}, subscribe: {allow: %s}}}",
+		l.Driver.User, l.Driver.Password, list([]string{subjectToken}), list([]string{subjectWritten, "_INBOX.>"}))
+	fmt.Fprintf(&out, "  %s {\n    users = [%s, %s]\n  }\n}\n", JobsAccount, serve, driver)
+	issuer, err := nkeys.FromSeed([]byte(l.IssuerSeed))
+	if err != nil {
+		return "", fmt.Errorf("the issuer seed: %w", err)
+	}
+	public, _ := issuer.PublicKey()
+	static := []string{l.Pool.User, l.Agent.User, l.Monitor.User, l.Serve.User, l.Driver.User}
+	fmt.Fprintf(&out, "authorization {\n  auth_callout {\n    issuer: %q\n    account: %q\n    auth_users: %s\n  }\n}\n", public, JobsAccount, list(static))
 	return out.String(), nil
 }
 
-// Write makes new logins and writes the config and each login's credentials file (readable by their owner only) into dir.
+// Write makes new logins and an issuer key and writes the config, each login's credentials file and the seed (readable by their owner only) into dir.
 func Write(dir string, b pool.Broker, r io.Reader) error {
 	logins, err := NewLogins(r)
 	if err != nil {
@@ -141,8 +189,12 @@ func Write(dir string, b pool.Broker, r io.Reader) error {
 	if err := os.WriteFile(filepath.Join(dir, ConfigFile), []byte(text), 0o600); err != nil {
 		return err
 	}
-	for file, c := range map[string]Credentials{PoolCred: logins.Pool, AgentCred: logins.Agent, MonitorCred: logins.Monitor} {
-		data, _ := json.Marshal(c)
+	files := map[string][]byte{IssuerSeedFile: []byte(logins.IssuerSeed + "\n")}
+	for file, c := range map[string]Credentials{PoolCred: logins.Pool, AgentCred: logins.Agent, MonitorCred: logins.Monitor,
+		ServeCred: logins.Serve, DriverCred: logins.Driver} {
+		files[file], _ = json.Marshal(c)
+	}
+	for file, data := range files {
 		if err := os.WriteFile(filepath.Join(dir, file), data, 0o600); err != nil {
 			return err
 		}
