@@ -9,6 +9,7 @@ import (
 	"github.com/efi0ng/agent-factory-tooling/internal/review/findings"
 	"github.com/efi0ng/agent-factory-tooling/internal/review/harness"
 	"github.com/efi0ng/agent-factory-tooling/internal/review/pytest"
+	"github.com/efi0ng/agent-factory-tooling/internal/review/testrun"
 	"github.com/efi0ng/agent-factory-tooling/internal/review/triage"
 )
 
@@ -17,7 +18,6 @@ const (
 	ResultFile   = "result.json"
 	FindingsFile = "findings.json"
 	VerdictsFile = "verdicts.json"
-	PytestOut    = "pytest.out"
 	HarnessOut   = "harness.out"
 	InstallOut   = "harness-install.out"
 	TriageOut    = "triage.out"
@@ -99,7 +99,8 @@ type Facts struct {
 	Plan, Branch, Head, RunID, Model, Record string
 	Trial                                    bool
 	NotRun                                   string
-	Pytest, HarnessOut, Report, Findings     string
+	HarnessOut, Report, Findings             string
+	Tests                                    []testrun.Output // each test entry's output, in the order of the entries
 	Verdicts                                 string
 	TriageNote                               string // why the verdicts are not used, when they are not
 	HarnessRC                                int
@@ -120,7 +121,8 @@ func Of(f Facts) Result {
 		Confirmed: []findings.Confirmed{}, Unconfirmed: []findings.Unconfirmed{}, FailedTests: []string{},
 		Triage: triage.Of(nil, "", "", 0)}
 	r.Cost.ModelUSD = f.Spend.Spent
-	passed, failed := pytest.Counts(f.Pytest)
+	reports := testrun.ReadAll(f.Tests)
+	passed, failed, failing := testrun.Totals(reports)
 	file, err := findings.Parse(f.Findings)
 	switch {
 	case err != nil:
@@ -142,10 +144,8 @@ func Of(f Facts) Result {
 		return r
 	}
 	r.Ran = true
-	failing := []string{}
 	if failed > 0 {
-		failing = pytest.Failed(f.Pytest)
-		r.FailureOutput = pytest.FailureOutput(f.Pytest, pytest.FailureOutputLimit)
+		r.FailureOutput = testrun.FailureOutput(reports, pytest.FailureOutputLimit)
 	}
 	r.FailedTests = failing
 	r.Triage = triage.Of(failing, f.Verdicts, f.TriageNote, failed)
