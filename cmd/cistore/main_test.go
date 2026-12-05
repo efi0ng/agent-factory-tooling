@@ -76,6 +76,11 @@ func (f *fakeS3) serve(w http.ResponseWriter, r *http.Request) {
 		f.objects[key] = fakeObject{data, r.Header.Get("X-Amz-Meta-Sha256")}
 		f.writes++
 	case r.Method == http.MethodGet && r.URL.Query().Get("list-type") == "2":
+		if r.URL.Path != "/bkt" && r.URL.Path != "/bkt/" { // S3 reads any other path as an object GET
+			w.WriteHeader(404)
+			fmt.Fprint(w, "<Error><Code>NoSuchKey</Code></Error>")
+			return
+		}
 		f.list(w, r)
 	case r.Method == http.MethodGet || r.Method == http.MethodHead:
 		obj, ok := f.objects[key]
@@ -330,5 +335,25 @@ func TestNoErrorPrintsAValueOrAQueryString(t *testing.T) {
 	_, _, errs := run(t, nil, runs["missing key"]...)
 	if !strings.Contains(errs, "SEC is missing from the secrets files") {
 		t.Errorf("missing key: %q", errs)
+	}
+}
+
+// Claim: list and sync ask the bucket's own path (the prefix only in the query), as S3 needs.
+func TestListAndSyncAskTheBucketPath(t *testing.T) {
+	f := newFakeS3(t)
+	f.seed("ci/run1/a.txt", "a")
+	f.seed("ci/run1/sub/b.txt", "b")
+	f.seed("ci/other/c.txt", "c")
+	flags := f.project(t)
+	code, out, errs := run(t, nil, append([]string{"list", "ci/run1/"}, flags...)...)
+	if code != 0 || out != "ci/run1/a.txt\t1\nci/run1/sub/b.txt\t1\n" {
+		t.Fatalf("list: %d %q %q", code, out, errs)
+	}
+	dest := t.TempDir()
+	if code, _, errs = run(t, nil, append([]string{"sync", "ci/run1", dest}, flags...)...); code != 0 {
+		t.Fatalf("sync: %d %q", code, errs)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dest, "sub", "b.txt")); string(data) != "b" {
+		t.Errorf("sync wrote %q", data)
 	}
 }

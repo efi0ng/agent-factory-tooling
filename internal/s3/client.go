@@ -200,8 +200,13 @@ func (c *Client) List(ctx context.Context, prefix string) ([]Object, error) {
 		if token != "" {
 			q.Set("continuation-token", token)
 		}
-		resp, err := c.do(ctx, "list", prefix, http.MethodGet, q, nil, 0, emptyHash, nil)
+		// The prefix belongs in the query only: in the path S3 reads the request as a GET of an object.
+		resp, err := c.do(ctx, "list", "", http.MethodGet, q, nil, 0, emptyHash, nil)
 		if err != nil {
+			var oerr *Error
+			if errors.As(err, &oerr) {
+				oerr.Key = prefix
+			}
 			return nil, err
 		}
 		var page struct {
