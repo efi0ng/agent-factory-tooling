@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/md5"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -22,6 +24,7 @@ import (
 type regularFile struct {
 	*os.File
 	size int64
+	md5  string // base64 of the content's MD5, set by sha256(): B2 wants it on every PUT under Object Lock
 }
 
 func openRegular(p string) (*regularFile, error) {
@@ -53,19 +56,20 @@ func reason(err error) string {
 }
 
 func (f *regularFile) sha256() (string, error) {
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	h, m := sha256.New(), md5.New()
+	if _, err := io.Copy(io.MultiWriter(h, m), f); err != nil {
 		return "", errors.New("cannot read " + f.Name() + ": " + reason(err))
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return "", errors.New("cannot read " + f.Name() + ": " + reason(err))
 	}
+	f.md5 = base64.StdEncoding.EncodeToString(m.Sum(nil))
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // upload stores the file under key with its hash, within the upload limit. sha is the file's hash if known.
 func upload(cl *s3.Client, key string, f *regularFile, sha string) error {
-	if sha == "" {
+	if sha == "" || f.md5 == "" {
 		var err error
 		if sha, err = f.sha256(); err != nil {
 			return err
@@ -73,7 +77,7 @@ func upload(cl *s3.Client, key string, f *regularFile, sha string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), callLimit)
 	defer cancel()
-	return cl.Put(ctx, key, f, f.size, sha)
+	return cl.Put(ctx, key, f, f.size, sha, f.md5)
 }
 
 func head(cl *s3.Client, key string) (s3.Object, bool, error) {
@@ -409,6 +413,8 @@ func (a *app) sync(args []string) error {
 func (a *app) presign(args []string) error {
 	fs, c := newFlags("presign")
 	ttl := fs.Duration("ttl", 0, "")
+	sha := fs.String("sha256", "", "")
+	md5sum := fs.String("md5", "", "")
 	pos, err := parse(fs, args, 2, 0)
 	if err != nil {
 		return err
@@ -420,11 +426,18 @@ func (a *app) presign(args []string) error {
 	if *ttl < time.Second || *ttl > 168*time.Hour {
 		return usageErr("presign: --ttl is from 1s to 168h")
 	}
+	signed := map[string]string{}
+	if *sha != "" {
+		signed["x-amz-meta-sha256"] = *sha
+	}
+	if *md5sum != "" {
+		signed["content-md5"] = *md5sum
+	}
 	cl, err := a.open(c)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(a.out, cl.Presign(method, pos[1], *ttl, nil))
+	fmt.Fprintln(a.out, cl.Presign(method, pos[1], *ttl, signed))
 	return nil
 }
 

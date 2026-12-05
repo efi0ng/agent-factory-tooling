@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/md5"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -38,6 +40,11 @@ func shortDir(t *testing.T) string {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	return dir
+}
+
+func md5of(text string) string {
+	h := md5.Sum([]byte(text))
+	return base64.StdEncoding.EncodeToString(h[:])
 }
 
 func sum(text string) string {
@@ -120,12 +127,13 @@ func TestClientPutGoesThroughLinksAndCallsShareOneSession(t *testing.T) {
 
 	// The hash is signed into the link: another header value, or none, is refused; the declared one is accepted.
 	nc9, _ := e.job("j9")
-	link := ask(t, nc9, "cistore.job.j9.link", keyRequest{Key: "ci-logs/runs/j9/x.txt", SHA256: sum("right")})
-	upload := func(header string) int {
+	link := ask(t, nc9, "cistore.job.j9.link", keyRequest{Key: "ci-logs/runs/j9/x.txt", SHA256: sum("right"), MD5: md5of("right")})
+	upload := func(header, md5 string) int {
 		req, _ := http.NewRequest(http.MethodPut, link.URL, strings.NewReader("right"))
 		if header != "" {
 			req.Header.Set("X-Amz-Meta-Sha256", header)
 		}
+		req.Header.Set("Content-MD5", md5)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal("upload failed")
@@ -133,8 +141,8 @@ func TestClientPutGoesThroughLinksAndCallsShareOneSession(t *testing.T) {
 		resp.Body.Close()
 		return resp.StatusCode
 	}
-	if codes := [3]int{upload(sum("other")), upload(""), upload(sum("right"))}; codes != [3]int{403, 403, 200} {
-		t.Errorf("link used with another header, none, the declared one: %v; want 403 403 200", codes)
+	if codes := [4]int{upload(sum("other"), md5of("right")), upload("", md5of("right")), upload(sum("right"), md5of("other")), upload(sum("right"), md5of("right"))}; codes != [4]int{403, 403, 403, 200} {
+		t.Errorf("link used with another sha header, none, another md5, the declared ones: %v; want 403 403 403 200", codes)
 	}
 
 	if code := a.run([]string{"end"}); code != 0 {

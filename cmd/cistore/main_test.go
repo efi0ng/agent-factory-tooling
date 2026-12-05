@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/xml"
 	"fmt"
@@ -73,6 +75,17 @@ func (f *fakeS3) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodPut:
 		data, _ := io.ReadAll(r.Body)
+		// An Object Lock bucket (B2) wants the content's MD5 on every PUT, and checks it.
+		sumMD5 := md5.Sum(data)
+		if got := r.Header.Get("Content-MD5"); got == "" {
+			w.WriteHeader(400)
+			fmt.Fprint(w, "<Error><Code>InvalidRequest</Code><Message>Content-MD5 OR x-amz-checksum- HTTP header is required for Put Object requests with Object Lock parameters</Message></Error>")
+			return
+		} else if got != base64.StdEncoding.EncodeToString(sumMD5[:]) {
+			w.WriteHeader(400)
+			fmt.Fprint(w, "<Error><Code>BadDigest</Code></Error>")
+			return
+		}
 		if sum := sha256.Sum256(data); !presigned && hex.EncodeToString(sum[:]) != r.Header.Get("X-Amz-Content-Sha256") {
 			w.WriteHeader(400)
 			return

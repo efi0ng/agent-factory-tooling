@@ -238,7 +238,7 @@ func (s *session) put(ctx context.Context, key, file string) error {
 	if err != nil {
 		return err
 	}
-	r, err := s.brokerCall(ctx, "link", keyRequest{Key: key, SHA256: sha})
+	r, err := s.brokerCall(ctx, "link", keyRequest{Key: key, SHA256: sha, MD5: f.md5})
 	if err != nil {
 		return err
 	}
@@ -247,7 +247,8 @@ func (s *session) put(ctx context.Context, key, file string) error {
 		return errors.New("the link cannot be used")
 	}
 	req.ContentLength = f.size
-	req.Header.Set("X-Amz-Meta-Sha256", sha) // signed into the link: the stored hash is what the job declared
+	req.Header.Set("X-Amz-Meta-Sha256", sha) // both headers are signed into the link: the object is what the job declared
+	req.Header.Set("Content-MD5", f.md5)
 	resp, err := s.http.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

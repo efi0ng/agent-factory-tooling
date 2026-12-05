@@ -160,9 +160,10 @@ func (c *Client) Head(ctx context.Context, key string) (Object, error) {
 	return objectOf(key, resp.Header, resp.ContentLength), nil
 }
 
-// Put stores size bytes of body under key with sha256 (hex, of those bytes) as its stored hash.
-func (c *Client) Put(ctx context.Context, key string, body io.Reader, size int64, sha string) error {
-	resp, err := c.do(ctx, "put", key, http.MethodPut, nil, body, size, sha, map[string]string{MetaSHA256: sha})
+// Put stores size bytes of body under key with sha256 (hex, of those bytes) as its stored hash. md5 is the base64 MD5
+// of the bytes: it is signed in as Content-MD5, which a bucket with Object Lock requires on every PUT.
+func (c *Client) Put(ctx context.Context, key string, body io.Reader, size int64, sha, md5 string) error {
+	resp, err := c.do(ctx, "put", key, http.MethodPut, nil, body, size, sha, map[string]string{MetaSHA256: sha, "Content-MD5": md5})
 	if err != nil {
 		return err
 	}

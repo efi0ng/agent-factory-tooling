@@ -29,7 +29,7 @@ const usage = `usage: cistore <command> [args] [--config FILE] [--secrets-file F
   get KEY [OUT] [--sha256 HEX]            download to OUT (stdout when omitted); refuses content with another hash
   list PREFIX                             print key and size of every object under PREFIX
   sync PREFIX FOLDER [--only GLOBS]       download what is missing or changed (GLOBS: comma separated, matched against the name under PREFIX)
-  presign put|get KEY --ttl DURATION      print a URL that allows that one call (DURATION such as 15m, at most 168h)
+  presign put|get KEY --ttl DURATION [--sha256 HEX] [--md5 BASE64]  print a URL that allows that one call (DURATION such as 15m, at most 168h); the headers given are signed into it
   wait KEY --timeout SECONDS              wait for KEY: prints "event SHA" or "stored SHA" (the bucket's own hash)
   serve                                   run the job broker service on the CI box (see README)
   token --kind KIND --job ID --out FILE [--ttl D]  ask serve for a job's token and Tailscale key, written to FILE (mode 0600)

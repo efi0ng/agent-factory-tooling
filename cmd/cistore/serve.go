@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/md5"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -197,6 +199,7 @@ func (s *jobServer) jobOf(subject string) (id string, j issuedJob, why string) {
 type keyRequest struct {
 	Key    string `json:"key"`
 	SHA256 string `json:"sha256,omitempty"` // a link request: the hash of the file, signed into the link
+	MD5    string `json:"md5,omitempty"`    // ... and its base64 MD5, signed in as Content-MD5 (Object Lock needs it)
 }
 
 // link signs a put link for one object inside the job's folder.
@@ -210,6 +213,8 @@ func (s *jobServer) link(msg *nats.Msg) {
 	default:
 		if why = validKey(j.folder, req.Key); why == "" && !validSHA256(req.SHA256) {
 			why = "the request needs the file's sha256"
+		} else if why == "" && !validMD5(req.MD5) {
+			why = "the request needs the file's base64 md5"
 		}
 	}
 	if why == "" {
@@ -217,7 +222,7 @@ func (s *jobServer) link(msg *nats.Msg) {
 		if err != nil {
 			why = "the bucket is not reachable"
 		} else {
-			s.respond(msg, reply{OK: true, URL: bucket.Presign("PUT", req.Key, linkLife, map[string]string{"x-amz-meta-sha256": req.SHA256})})
+			s.respond(msg, reply{OK: true, URL: bucket.Presign("PUT", req.Key, linkLife, map[string]string{"x-amz-meta-sha256": req.SHA256, "content-md5": req.MD5})})
 			return
 		}
 	}
@@ -299,6 +304,12 @@ func (s *jobServer) written(msg *nats.Msg) {
 		return
 	}
 	s.respond(msg, reply{OK: true})
+}
+
+// validMD5 is the base64 of 16 bytes.
+func validMD5(s string) bool {
+	raw, err := base64.StdEncoding.DecodeString(s)
+	return err == nil && len(raw) == md5.Size
 }
 
 func validSHA256(h string) bool {

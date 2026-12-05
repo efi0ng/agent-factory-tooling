@@ -10,7 +10,7 @@ cistore put-dir PREFIX FOLDER [--no-overwrite]
 cistore get KEY [OUT] [--sha256 HEX]
 cistore list PREFIX
 cistore sync PREFIX FOLDER [--only GLOBS]
-cistore presign put|get KEY --ttl DURATION
+cistore presign put|get KEY --ttl DURATION [--sha256 HEX] [--md5 BASE64]
 cistore wait KEY --timeout SECONDS
 cistore serve
 cistore token --kind KIND --job ID --out FILE [--ttl DURATION]
@@ -62,7 +62,7 @@ values; lines end at CR, CRLF or LF only. A line outside the format is refused b
 
 ## Commands
 
-* `put`: uploads one regular file (a link is refused) and stores its sha256 as the object's user metadata
+* `put`: uploads one regular file (a link is refused) and sends its Content-MD5 (a bucket with Object Lock refuses a PUT without one; signed into the request) and stores its sha256 as the object's user metadata
   `x-amz-meta-sha256`. `--if-absent` does a HEAD first and, when the key exists, prints `exists KEY` and writes nothing
   (exit 0). The service documents no conditional create, so this is safe with one writer, not against two.
 * `put-dir`: uploads the regular files under FOLDER as `PREFIX/<name relative to FOLDER>`. Links (and anything else that
@@ -73,7 +73,7 @@ values; lines end at CR, CRLF or LF only. A line outside the format is refused b
 * `list`: prints `KEY<TAB>SIZE`, following every page.
 * `sync`: downloads the objects under PREFIX that are missing from FOLDER or differ (stored hash; the size when the object
   stores none). `--only` takes comma separated globs matched against the name under PREFIX and its last element.
-* `presign`: prints a URL for one GET or PUT, valid for `--ttl` (`15m`, at most `168h`). The URL is the output; errors
+* `presign`: prints a URL for one GET or PUT, valid for `--ttl` (`15m`, at most `168h`); `--sha256` and `--md5` sign `x-amz-meta-sha256` and `Content-MD5` into it (a PUT on an Object Lock bucket needs the MD5). The URL is the output; errors
   never print one.
 * `wait`: subscribes to `cistore.written.<key>` first (driver login, `[broker] url` and `driver_credentials`), then asks
   serve for its record of the key (`cistore.lookup`), then looks at the bucket once with HEAD, then waits for the event
@@ -98,9 +98,9 @@ values; lines end at CR, CRLF or LF only. A line outside the format is refused b
   * the broker's auth callout: a connection whose token is signed by this `serve` and not expired becomes a user that
     may publish `cistore.job.<id>.>` and subscribe `_INBOX_<id>.>` (so a client sets `nats.CustomInboxPrefix("_INBOX_<id>")`)
     until the token expires. Everything else is refused.
-  * `cistore.job.<id>.link`, `{"key","sha256"}` (the file's hash, 64 lower-case hex, needed): replies `{"ok":true,"url"}`, a put
-    link for that one object with the header `x-amz-meta-sha256: <sha256>` signed into it (whoever uses it must send that
-    header with that value, so the stored hash is what the job declared), valid 15 minutes,
+  * `cistore.job.<id>.link`, `{"key","sha256","md5"}` (the file's hash, 64 lower-case hex, and its base64 MD5; both needed): replies `{"ok":true,"url"}`, a put
+    link for that one object with the headers `x-amz-meta-sha256: <sha256>` and `Content-MD5: <md5>` signed into it (whoever uses it
+    must send those headers with those values, so the object is what the job declared), valid 15 minutes,
     only for a key under the job's folder made of `A-Za-z0-9 ._-+=,@~` and `/` (no empty, `.` or `..` part, no `%`).
   * `cistore.job.<id>.written`, `{"key","sha256","size"}`: re-published, for a key inside that job's own folder only, as
     `cistore.written.<key>` with the same body. In the subject `/` becomes `.` and every other byte but `A-Za-z0-9_-`
