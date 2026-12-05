@@ -1,5 +1,11 @@
 # review changelog
 
+## 0.4.0
+
+No change in what `review` does. It is rebuilt because the broker-config package it uses for the pool login now also writes the logins and callout key of cistore's job broker.
+
+With no `git.record_ref`, `review` writes a run's record to a local folder (`record_dir`, as `<record_dir>/<run id>/`, the layout a push puts under `<record_folder>/<run id>/`) and pushes nothing. `record_ref` with `record_folder` still pushes as before; giving both forms is an error. `record_dir` is a new key: an older `review` refuses it ("unknown key"), so move the pin before adding it.
+
 ## 0.3.0
 
 `review` takes its tests as a list: `[[tests]]` entries `{dir, command, format}`, format `pytest` (as before) or `gotest` (reads `go test -json`: failures by package and test name with their output, a build error as its package). The writer is told every folder and its format; the triage is fed failures of both kinds with the same verdicts schema. A file with `catch_dir` and `commands.test` still works as one pytest entry; giving both forms is refused. An older `review` refuses `[[tests]]` ("unknown key"), so move the pin before adding it.

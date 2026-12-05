@@ -1,5 +1,9 @@
 # pod-check changelog
 
+## 0.1.2
+
+No change in what `pod-check` does. It is rebuilt because the suite gained a dependency (tailscale.com, for cistore's client mode), which changes every tool's source hash.
+
 ## 0.1.1
 
 The source hash now covers go.mod and go.sum, so a dependency bump makes a release; adding the modules pod-pool needs changes it. This tool's behaviour is unchanged.

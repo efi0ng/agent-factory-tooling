@@ -1,5 +1,9 @@
 # map-check changelog
 
+## 1.5.1
+
+No change in what `map-check` does. It is rebuilt because the suite gained a dependency (tailscale.com, for cistore's client mode), which changes every tool's source hash.
+
 ## 1.5.0
 
 Adds `map-check lookup [--root DIR] PATH...`: for each path, prints the cards whose `paths:` cover it (a directory also matches cards whose paths lie inside it), `no card`, or `excluded (map file|synced copy)` for paths coupling never asks a card for. Reads the cards fresh on every call; prints no card text. A path outside --root exits 2.
