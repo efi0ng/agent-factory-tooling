@@ -12,6 +12,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path"
 	"regexp"
 	"sync"
 	"time"
@@ -224,7 +225,7 @@ func (s *session) publish(ctx context.Context, res result.Result) (bool, string)
 		s.say("review: the record could not be scrubbed (" + err.Error() + "); only its outcome is published")
 		err = fmt.Errorf("the record could not be scrubbed (%w)", err)
 	}
-	if perr := s.d.Publisher.Publish(ctx, s.j.Config.Git.RecordFolder+"/"+s.runID, clean, s.runID+": review record"); perr != nil {
+	if perr := s.d.Publisher.Publish(ctx, path.Join(s.j.Config.Git.RecordFolder, s.runID), clean, s.runID+": review record"); perr != nil {
 		return false, "the record was not published: " + perr.Error()
 	}
 	if err != nil {

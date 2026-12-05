@@ -52,7 +52,7 @@ func (s *session) out(name string) string { return s.dir("out") + "/" + name }
 func (s *session) facts() result.Facts {
 	cfg := s.j.Config
 	f := result.Facts{Plan: s.j.Plan, Branch: s.j.Branch, Head: s.j.Head, RunID: s.runID, Model: cfg.Model, Trial: s.j.Trial,
-		Record: cfg.Git.RecordFolder + "/" + s.runID, NotRun: s.notRun, Tests: s.tests, HarnessOut: s.harnessOut,
+		Record: cfg.RecordPath(s.runID), NotRun: s.notRun, Tests: s.tests, HarnessOut: s.harnessOut,
 		Report: string(s.record[result.ReportFile]), Findings: string(s.record[result.FindingsFile]),
 		Verdicts: string(s.record[result.VerdictsFile]), TriageNote: s.triageNote, HarnessRC: s.harnessRC,
 		RecordNote: s.recordNote(), TestsTimedOut: s.timedOut, TestLimitS: cfg.Limits.TestS, Spend: s.meter.State(), PodCapUSD: cfg.PodCapUSD}

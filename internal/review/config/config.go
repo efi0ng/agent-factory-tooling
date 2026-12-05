@@ -6,6 +6,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -26,6 +27,7 @@ type Config struct {
 	WorkDir      string   `toml:"work_dir"`       // on the pod; every run gets a fresh folder in it
 	CatchDir     string   `toml:"catch_dir"`      // one test entry's folder (with commands.test); see Tests
 	BaseBranch   string   `toml:"base_branch"`    // what the branch is reviewed against: origin/<base_branch>
+	RecordDir    string   `toml:"record_dir"`     // without git.record_ref: the local folder a run's record is written to, as <record_dir>/<run id>/
 	WorkUser     string   `toml:"work_user"`      // optional: the pod user the harness, report, tests and the review's own git run as; setup, install and check stay root
 	Tests        []Test   `toml:"tests"`          // the test entries, instead of catch_dir and commands.test
 	Pool         Pool     `toml:"pool"`
@@ -56,8 +58,8 @@ type Pool struct {
 // Git is the repository and where records go.
 type Git struct {
 	RepoURL      string `toml:"repo_url"`      // cloned on the pod with the deploy key
-	RecordRef    string `toml:"record_ref"`    // the branch records are pushed to
-	RecordFolder string `toml:"record_folder"` // the folder on it; a run's record is <folder>/<run id>/
+	RecordRef    string `toml:"record_ref"`    // optional: the branch records are pushed to; without it nothing is pushed
+	RecordFolder string `toml:"record_folder"` // the folder on that branch (needed with record_ref); a run's record is <folder>/<run id>/
 	AuthorName   string `toml:"author_name"`
 	AuthorEmail  string `toml:"author_email"`
 }
@@ -109,7 +111,7 @@ func (c Config) Validate() error {
 		"model": c.Model, "ssh_key_file": c.SSHKeyFile, "model_key_env": c.ModelKeyEnv, "deploy_key_env": c.DeployKeyEnv,
 		"work_dir": c.WorkDir, "base_branch": c.BaseBranch,
 		"pool.url": c.Pool.URL, "pool.credentials_file": c.Pool.CredentialsFile,
-		"git.repo_url": c.Git.RepoURL, "git.record_ref": c.Git.RecordRef, "git.record_folder": c.Git.RecordFolder,
+		"git.repo_url":    c.Git.RepoURL,
 		"git.author_name": c.Git.AuthorName, "git.author_email": c.Git.AuthorEmail,
 		"commands.setup": c.Commands.Setup, "commands.install": c.Commands.Install, "commands.check": c.Commands.Check,
 		"commands.run": c.Commands.Run, "commands.report": c.Commands.Report,
@@ -129,6 +131,12 @@ func (c Config) Validate() error {
 	}
 	if c.ModelCapUSD <= 0 || c.PodCapUSD <= 0 {
 		return errors.New("model_cap_usd and pod_cap_usd are needed and must be above 0")
+	}
+	if c.Git.RecordRef != "" && (c.Git.RecordFolder == "" || c.RecordDir != "") {
+		return errors.New("git.record_ref needs git.record_folder and no record_dir")
+	}
+	if c.Git.RecordRef == "" && (c.RecordDir == "" || c.Git.RecordFolder != "") {
+		return errors.New("record_dir is needed (with no git.record_ref, nothing is pushed), and git.record_folder is only for a record_ref")
 	}
 	if c.WorkUser != "" && !SafeName(c.WorkUser) {
 		return errors.New("work_user is a user name: letters, digits, . _ -")
@@ -183,6 +191,14 @@ func plainDir(d string) bool {
 		}
 	}
 	return true
+}
+
+// RecordPath is where a run's record is: the folder on the records branch, or on this machine with no record_ref.
+func (c Config) RecordPath(runID string) string {
+	if c.Git.RecordRef == "" {
+		return strings.TrimRight(filepath.ToSlash(c.RecordDir), "/") + "/" + runID
+	}
+	return c.Git.RecordFolder + "/" + runID
 }
 
 func (c Config) Wait() time.Duration  { return time.Duration(c.WaitMinutes) * time.Minute }
