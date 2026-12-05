@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -23,13 +24,27 @@ type Config struct {
 	ModelCapUSD  float64  `toml:"model_cap_usd"`  // the model's spend, both passes together, past which the pass is stopped
 	PodCapUSD    float64  `toml:"pod_cap_usd"`    // the lease's own pod cost past which the job is stopped
 	WorkDir      string   `toml:"work_dir"`       // on the pod; every run gets a fresh folder in it
-	CatchDir     string   `toml:"catch_dir"`      // in the clone: where the catching tests go
+	CatchDir     string   `toml:"catch_dir"`      // one test entry's folder (with commands.test); see Tests
 	BaseBranch   string   `toml:"base_branch"`    // what the branch is reviewed against: origin/<base_branch>
 	WorkUser     string   `toml:"work_user"`      // optional: the pod user the harness, report, tests and the review's own git run as; setup, install and check stay root
+	Tests        []Test   `toml:"tests"`          // the test entries, instead of catch_dir and commands.test
 	Pool         Pool     `toml:"pool"`
 	Git          Git      `toml:"git"`
 	Commands     Commands `toml:"commands"`
 	Limits       Limits   `toml:"limits"`
+}
+
+// Test formats: how an entry's output is read.
+const (
+	FormatPytest = "pytest" // pytest's output with -rfE
+	FormatGoTest = "gotest" // `go test -json`
+)
+
+// Test is one place the writer puts catching tests and the command that runs them.
+type Test struct {
+	Dir     string `toml:"dir"`     // in the clone: where this entry's catching tests go
+	Command string `toml:"command"` // runs them (with $REVIEW_CATCH_DIR set to Dir); its output is read as Format
+	Format  string `toml:"format"`  // pytest or gotest
 }
 
 // Pool is how to reach the pod pool's broker.
@@ -55,7 +70,7 @@ type Commands struct {
 	Check   string `toml:"check"`   // fails when the installed harness is not the one wanted, before the model is called
 	Run     string `toml:"run"`     // one harness pass: the prompt on stdin, the model key in $REVIEW_MODEL_KEY_FILE
 	Report  string `toml:"report"`  // prints the harness version on its first line, then what else to record
-	Test    string `toml:"test"`    // runs the catching tests; its output is read as pytest's (-rfE)
+	Test    string `toml:"test"`    // runs the catching tests of the one entry given by catch_dir; its output is read as pytest's (-rfE)
 }
 
 // Limits are seconds a command may run before the pod stops it.
@@ -67,7 +82,10 @@ type Limits struct {
 	TriageS  int `toml:"triage_seconds"`
 }
 
-var nameRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+var (
+	nameRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	dirRe  = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+)
 
 // Load reads a review file and refuses unknown keys and missing or unusable values.
 func Load(path string) (Config, error) {
@@ -89,12 +107,12 @@ func Load(path string) (Config, error) {
 func (c Config) Validate() error {
 	for name, v := range map[string]string{
 		"model": c.Model, "ssh_key_file": c.SSHKeyFile, "model_key_env": c.ModelKeyEnv, "deploy_key_env": c.DeployKeyEnv,
-		"work_dir": c.WorkDir, "catch_dir": c.CatchDir, "base_branch": c.BaseBranch,
+		"work_dir": c.WorkDir, "base_branch": c.BaseBranch,
 		"pool.url": c.Pool.URL, "pool.credentials_file": c.Pool.CredentialsFile,
 		"git.repo_url": c.Git.RepoURL, "git.record_ref": c.Git.RecordRef, "git.record_folder": c.Git.RecordFolder,
 		"git.author_name": c.Git.AuthorName, "git.author_email": c.Git.AuthorEmail,
 		"commands.setup": c.Commands.Setup, "commands.install": c.Commands.Install, "commands.check": c.Commands.Check,
-		"commands.run": c.Commands.Run, "commands.report": c.Commands.Report, "commands.test": c.Commands.Test,
+		"commands.run": c.Commands.Run, "commands.report": c.Commands.Report,
 	} {
 		if v == "" {
 			return fmt.Errorf("%s is needed", name)
@@ -115,10 +133,56 @@ func (c Config) Validate() error {
 	if c.WorkUser != "" && !SafeName(c.WorkUser) {
 		return errors.New("work_user is a user name: letters, digits, . _ -")
 	}
-	if c.WorkDir[0] != '/' || c.CatchDir[0] == '/' {
-		return errors.New("work_dir is an absolute path on the pod and catch_dir is relative to the clone")
+	if c.WorkDir[0] != '/' {
+		return errors.New("work_dir is an absolute path on the pod")
+	}
+	return c.validateTests()
+}
+
+// validateTests holds the entries to their rules: either [[tests]] or the one entry catch_dir and commands.test give,
+// never both; each folder is a plain relative path, used once, and each format one the review reads.
+func (c Config) validateTests() error {
+	if len(c.Tests) > 0 && (c.CatchDir != "" || c.Commands.Test != "") {
+		return errors.New("[[tests]] replaces catch_dir and commands.test: give one or the other")
+	}
+	if len(c.Tests) == 0 && (c.CatchDir == "" || c.Commands.Test == "") {
+		return errors.New("catch_dir and commands.test are needed, or at least one [[tests]] entry")
+	}
+	seen := map[string]bool{}
+	for i, t := range c.Entries() {
+		switch {
+		case t.Dir == "" || t.Command == "" || t.Format == "":
+			return fmt.Errorf("tests[%d]: dir, command and format are needed", i)
+		case !plainDir(t.Dir):
+			return fmt.Errorf("tests[%d]: dir %q must be a plain path relative to the clone (letters, digits, . _ - and /, no ..)", i, t.Dir)
+		case t.Format != FormatPytest && t.Format != FormatGoTest:
+			return fmt.Errorf("tests[%d]: format %q is not %s or %s", i, t.Format, FormatPytest, FormatGoTest)
+		case seen[t.Dir]:
+			return fmt.Errorf("tests[%d]: dir %q is used twice", i, t.Dir)
+		}
+		seen[t.Dir] = true
 	}
 	return nil
+}
+
+// Entries is the test entries: [[tests]], or the one pytest entry that catch_dir and commands.test give.
+func (c Config) Entries() []Test {
+	if len(c.Tests) > 0 {
+		return c.Tests
+	}
+	return []Test{{Dir: c.CatchDir, Command: c.Commands.Test, Format: FormatPytest}}
+}
+
+func plainDir(d string) bool {
+	if d[0] == '/' || !dirRe.MatchString(d) {
+		return false
+	}
+	for _, part := range strings.Split(d, "/") {
+		if part == "" || part == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 func (c Config) Wait() time.Duration  { return time.Duration(c.WaitMinutes) * time.Minute }

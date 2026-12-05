@@ -12,9 +12,10 @@ import (
 	"sync"
 
 	"github.com/efi0ng/agent-factory-tooling/internal/podssh"
+	"github.com/efi0ng/agent-factory-tooling/internal/review/config"
 	"github.com/efi0ng/agent-factory-tooling/internal/review/harness"
-	"github.com/efi0ng/agent-factory-tooling/internal/review/pytest"
 	"github.com/efi0ng/agent-factory-tooling/internal/review/result"
+	"github.com/efi0ng/agent-factory-tooling/internal/review/testrun"
 )
 
 const (
@@ -35,7 +36,7 @@ type session struct {
 
 	record     map[string][]byte // the pod's record, as it came
 	notRun     string
-	pytestOut  string
+	tests      []testrun.Output // each test entry's output, in the order of the entries
 	harnessOut string
 	harnessRC  int
 	timedOut   bool
@@ -51,7 +52,7 @@ func (s *session) out(name string) string { return s.dir("out") + "/" + name }
 func (s *session) facts() result.Facts {
 	cfg := s.j.Config
 	f := result.Facts{Plan: s.j.Plan, Branch: s.j.Branch, Head: s.j.Head, RunID: s.runID, Model: cfg.Model, Trial: s.j.Trial,
-		Record: cfg.Git.RecordFolder + "/" + s.runID, NotRun: s.notRun, Pytest: s.pytestOut, HarnessOut: s.harnessOut,
+		Record: cfg.Git.RecordFolder + "/" + s.runID, NotRun: s.notRun, Tests: s.tests, HarnessOut: s.harnessOut,
 		Report: string(s.record[result.ReportFile]), Findings: string(s.record[result.FindingsFile]),
 		Verdicts: string(s.record[result.VerdictsFile]), TriageNote: s.triageNote, HarnessRC: s.harnessRC,
 		RecordNote: s.recordNote(), TestsTimedOut: s.timedOut, TestLimitS: cfg.Limits.TestS, Spend: s.meter.State(), PodCapUSD: cfg.PodCapUSD}
@@ -63,7 +64,7 @@ func (s *session) env() string {
 	cfg := s.j.Config
 	pairs := [][2]string{{"REVIEW_ROOT", s.root}, {"REVIEW_REPO", s.repo()}, {"REVIEW_OUT", s.dir("out")}, {"REVIEW_MODEL", cfg.Model},
 		{"REVIEW_MODEL_KEY_FILE", s.dir("keys/model_key")}, {"REVIEW_DEPLOY_KEY_FILE", s.dir("keys/deploy_key")},
-		{"REVIEW_CATCH_DIR", cfg.CatchDir}, {"REVIEW_BASE", "origin/" + cfg.BaseBranch}, {"REVIEW_BRANCH", s.j.Branch}, {"REVIEW_HEAD", s.j.Head}}
+		{"REVIEW_CATCH_DIR", cfg.Entries()[0].Dir}, {"REVIEW_BASE", "origin/" + cfg.BaseBranch}, {"REVIEW_BRANCH", s.j.Branch}, {"REVIEW_HEAD", s.j.Head}}
 	var b strings.Builder
 	for _, p := range pairs {
 		b.WriteString("export " + p[0] + "=" + podssh.Quote(p[1]) + "; ")
@@ -163,7 +164,7 @@ func (s *session) stages(ctx context.Context) string {
 	for p, data := range map[string]string{
 		s.dir("keys/model_key"): s.j.ModelKey, s.dir("keys/deploy_key"): s.j.DeployKey + "\n",
 		s.out("prompt.md"): prompt, s.out("triage-prompt.md"): triagePrompt,
-		s.out("writer-input.md"): prompt + writerFooter(s.out(result.FindingsFile), cfg.CatchDir),
+		s.out("writer-input.md"): prompt + writerFooter(s.out(result.FindingsFile), cfg.Entries()),
 	} {
 		if err := s.pod.Upload(ctx, p, []byte(data)); err != nil {
 			return fmt.Sprintf("the pod could not be used (%v)", err)
@@ -185,20 +186,24 @@ func (s *session) stages(ctx context.Context) string {
 		return why
 	}
 	s.say("review: the harness reads the branch")
-	if why := s.pass(ctx, "writer", cfg.Limits.HarnessS, s.out("writer-input.md"), result.HarnessOut, "mkdir -p "+podssh.Quote(cfg.CatchDir)); why != "" {
+	if why := s.pass(ctx, "writer", cfg.Limits.HarnessS, s.out("writer-input.md"), result.HarnessOut, "mkdir -p "+quoteAll(catchDirs(cfg))); why != "" {
 		return why
 	}
 	s.harnessOut = s.last
 	s.harnessRC = s.lastRC
 	_, _, _ = s.runWork(ctx, "report", 60, "cd "+podssh.Quote(s.repo())+"; ("+cfg.Commands.Report+") 2>&1 | tee "+podssh.Quote(s.out(result.ReportFile)))
 	s.say("review: running the catching tests")
-	out, rc, why := s.runWork(ctx, "tests", cfg.Limits.TestS, "cd "+podssh.Quote(s.repo())+"; "+limited(cfg.Limits.TestS, cfg.Commands.Test)+" 2>&1 | tee "+podssh.Quote(s.out(result.PytestOut)))
-	s.pytestOut = out
-	if strings.HasPrefix(why, "the pod could not be used") {
-		return why
+	entries := cfg.Entries()
+	for i, e := range entries {
+		out, rc, why := s.runWork(ctx, "tests", cfg.Limits.TestS, "cd "+podssh.Quote(s.repo())+"; export REVIEW_CATCH_DIR="+podssh.Quote(e.Dir)+"; "+
+			limited(cfg.Limits.TestS, e.Command)+" 2>&1 | tee "+podssh.Quote(s.out(testrun.OutFile(entries, i))))
+		s.tests = append(s.tests, testrun.Output{Entry: e, Text: out, RC: rc})
+		if strings.HasPrefix(why, "the pod could not be used") {
+			return why
+		}
+		s.timedOut = s.timedOut || rc == 124
 	}
-	s.timedOut = rc == 124
-	if failing := pytest.Failed(out); len(failing) > 0 && !s.timedOut {
+	if failing := testrun.Named(testrun.ReadAll(s.tests)); len(failing) > 0 && !s.timedOut {
 		if why := s.triage(ctx, failing); why != "" {
 			return why
 		}
@@ -211,11 +216,11 @@ func (s *session) stages(ctx context.Context) string {
 // differ after it, its verdicts are dropped.
 func (s *session) triage(ctx context.Context, failing []string) string {
 	cfg := s.j.Config
-	input := triageInput(s.j.TriagePrompt, s.j.Prompt, failing, s.pytestOut, s.out(result.VerdictsFile))
+	input := triageInput(s.j.TriagePrompt, s.j.Prompt, failing, testrun.ReadAll(s.tests), s.out(result.VerdictsFile))
 	if why := s.handOver(ctx, s.out("triage-input.md"), []byte(input)); why != "" {
 		return why
 	}
-	fingerprint := "cd " + podssh.Quote(s.repo()) + "; { git status --porcelain=v1 -uall | sort | sha1sum; find " + podssh.Quote(cfg.CatchDir) + " -type f -exec sha1sum {} + 2>/dev/null | sort | sha1sum; }"
+	fingerprint := "cd " + podssh.Quote(s.repo()) + "; { git status --porcelain=v1 -uall | sort | sha1sum; find " + quoteAll(catchDirs(cfg)) + " -type f -exec sha1sum {} + 2>/dev/null | sort | sha1sum; }"
 	before, _, why := s.runWork(ctx, "fingerprint", 60, fingerprint)
 	if why != "" {
 		return why
@@ -289,8 +294,8 @@ func orTrue(cmd string) string {
 // fetch brings the pod's record back as files: the out folder and the catching tests.
 func (s *session) fetch(ctx context.Context) (map[string][]byte, error) {
 	cfg := s.j.Config
-	script := "cd " + podssh.Quote(s.root) + " && rm -rf out/tests && mkdir -p out/tests && { [ ! -d " + podssh.Quote("repo/"+cfg.CatchDir) +
-		" ] || cp -r " + podssh.Quote("repo/"+cfg.CatchDir) + "/. out/tests/; }; rm -f out/*.pid; tar -cf - --exclude=__pycache__ -C out . 2>/dev/null"
+	script := "cd " + podssh.Quote(s.root) + " && rm -rf out/tests && mkdir -p out/tests && " + copyCatchDirs(cfg) +
+		"; rm -f out/*.pid; tar -cf - --exclude=__pycache__ -C out . 2>/dev/null"
 	var tarball bytes.Buffer
 	rc, lost := s.exec(ctx, s.workShell(script), nil, &tarball)
 	if lost != "" || rc != 0 {
@@ -328,4 +333,34 @@ func (s *session) recordNote() string {
 		return "the record holds none of the tool's own files (no harness.txt, no harness.out): its findings and verdicts are unknown"
 	}
 	return ""
+}
+
+func catchDirs(cfg config.Config) []string {
+	var dirs []string
+	for _, e := range cfg.Entries() {
+		dirs = append(dirs, e.Dir)
+	}
+	return dirs
+}
+
+func quoteAll(words []string) string {
+	quoted := make([]string, len(words))
+	for i, w := range words {
+		quoted[i] = podssh.Quote(w)
+	}
+	return strings.Join(quoted, " ")
+}
+
+// copyCatchDirs copies each entry's folder into the record's tests/: with one entry its files are tests/'s own, with
+// several each folder is tests/<dir>/.
+func copyCatchDirs(cfg config.Config) string {
+	var copies []string
+	for _, e := range cfg.Entries() {
+		dst := "out/tests"
+		if len(cfg.Entries()) > 1 {
+			dst += "/" + e.Dir
+		}
+		copies = append(copies, "mkdir -p "+podssh.Quote(dst)+" && { [ ! -d "+podssh.Quote("repo/"+e.Dir)+" ] || cp -r "+podssh.Quote("repo/"+e.Dir)+"/. "+podssh.Quote(dst)+"/; }")
+	}
+	return strings.Join(copies, " && ")
 }

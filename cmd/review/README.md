@@ -26,8 +26,8 @@ run under `work_dir`:
 1. uploads the model key and the repository's deploy key as files (mode 600; never on a command line) and the prompts;
 2. clones `branch`, fetches `origin/<base_branch>`, checks the head is `--head`, runs `commands.setup`;
 3. runs `commands.install` then `commands.check` (fails here, before the model is called, when the harness is not the one
-   wanted), then `commands.run` with the prompt on stdin; the catching tests go in `catch_dir`;
-4. runs `commands.report` (first line: the harness version) and `commands.test`;
+   wanted), then `commands.run` with the prompt on stdin; the catching tests go in the folders of the test entries (see below);
+4. runs `commands.report` (first line: the harness version) and each test entry's command, in order;
 5. when tests failed, runs `commands.run` again on the triage prompt, the failures and their output; the pass must not
    edit: if the clone or the catch folder differ after it, its verdicts are dropped;
 6. brings the record back, scrubs both keys from every file (whole, and line by line for a multi-line key), pushes it to
@@ -45,8 +45,24 @@ handed over by the review. Without it every command runs as the pod user, as bef
 
 Every limit in the file is required; an unknown key is an error. The commands run with bash in the clone and read these
 variables (paths and names, never a key's text): `REVIEW_ROOT`, `REVIEW_REPO`, `REVIEW_OUT`, `REVIEW_MODEL`,
-`REVIEW_MODEL_KEY_FILE`, `REVIEW_DEPLOY_KEY_FILE`, `REVIEW_CATCH_DIR`, `REVIEW_BASE`, `REVIEW_BRANCH`, `REVIEW_HEAD`. The
-test command's output is read as pytest's with `-rfE` (a short summary naming `FAILED path::name` and a counts line).
+`REVIEW_MODEL_KEY_FILE`, `REVIEW_DEPLOY_KEY_FILE`, `REVIEW_CATCH_DIR`, `REVIEW_BASE`, `REVIEW_BRANCH`, `REVIEW_HEAD`.
+
+Test entries: the tests are a list of `[[tests]]` entries, each `{dir, command, format}`: `dir` is the folder of the clone
+where the writer puts that entry's catching tests (a plain relative path, used once), `command` runs them (with
+`REVIEW_CATCH_DIR` set to `dir`; each command has `test_seconds`) and `format` says how its output is read:
+
+* `pytest`: pytest's output with `-rfE` (a short summary naming `FAILED path::name` and a counts line); a test's id is `path::name`.
+* `gotest`: `go test -json`'s event stream (the go command's own non-JSON lines are ignored); a test's id is `<package import
+  path>::<TestName>` (a subtest `TestName/sub`), a package that failed with no failed test of its own (a compile error) is
+  its import path, and a failing exit with no test result at all is one failure, `go test (exit N)`. A test with subtests
+  counts only when it fails by itself; skipped tests are not counted.
+
+The writer's prompt names every folder and each one's format; both kinds of failure go to the triage with the same verdicts
+schema. The record keeps each entry's output (`pytest.out`, `gotest.out`; a second entry of one format `gotest-2.out`) and
+its folder's files (under `tests/`; with several entries under `tests/<dir>/`). A file with `catch_dir` and `commands.test`
+and no `[[tests]]` is one `pytest` entry, as before; giving both forms is an error. An older `review` refuses `[[tests]]`
+("unknown key"), so move the pin before adding it.
+
 The harness's output is read as a JSON event stream in which `message_end` events of the assistant carry
 `usage.{input,output,cacheRead,cacheWrite,cost.total}`; that is how the model's spend is counted.
 
@@ -67,7 +83,6 @@ renew_minutes = 5
 model_cap_usd = 2.00
 pod_cap_usd = 0.50
 work_dir = "/work/review"
-catch_dir = "test/catch"
 base_branch = "main"
 work_user = "worker"               # optional
 
@@ -82,13 +97,22 @@ record_folder = "review"
 author_name = "reviewer"
 author_email = "reviewer@example.com"
 
+[[tests]]
+dir = "test/catch"
+command = "python -m pytest $REVIEW_CATCH_DIR -rfE"
+format = "pytest"
+
+[[tests]]
+dir = "go/catch"
+command = "cd go && go test -json -count=1 ./catch/..."
+format = "gotest"
+
 [commands]
 setup = "pip install -r requirements.txt"
 install = "npm install -g some-harness"
 check = "some-harness --version"
 run = 'some-harness --model "$REVIEW_MODEL" --key-file "$REVIEW_MODEL_KEY_FILE"'
 report = "some-harness --version"
-test = "python -m pytest $REVIEW_CATCH_DIR -rfE"
 
 [limits]
 setup_seconds = 600
