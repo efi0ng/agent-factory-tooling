@@ -30,9 +30,10 @@ const usage = `usage: cistore <command> [args] [--config FILE] [--secrets-file F
   list PREFIX                             print key and size of every object under PREFIX
   sync PREFIX FOLDER [--only GLOBS]       download what is missing or changed (GLOBS: comma separated, matched against the name under PREFIX)
   presign put|get KEY --ttl DURATION      print a URL that allows that one call (DURATION such as 15m, at most 168h)
-  wait KEY --timeout SECONDS              wait for KEY to exist, polling at most once every 10 s
+  wait KEY --timeout SECONDS              wait for KEY: prints "event SHA" or "stored SHA" (the bucket's own hash)
   serve                                   run the job broker service on the CI box (see README)
   token --kind KIND --job ID --out FILE [--ttl D]  ask serve for a job's token and Tailscale key, written to FILE (mode 0600)
+  end                                     end the job's session (the pod script's last call); removes the job file
   --version
 --config: the file naming the four keys (default tools/cistore.toml under the current directory), see README.
 --secrets-file: a file holding the key values (repeatable, a later one wins); else the files SECRETS_FILES names
@@ -60,17 +61,19 @@ func usageErr(format string, args ...any) error { return usageError{fmt.Sprintf(
 
 // app holds what a run needs from outside, so a test can give it fakes.
 type app struct {
-	out, errs io.Writer
-	environ   []string // the process environment
-	home      string
-	waiter    Waiter
-	now       func() time.Time // serve's clock; time.Now when nil
-	ready     func()           // called once serve is subscribed
+	out, errs    io.Writer
+	environ      []string // the process environment
+	home         string
+	waiter       Waiter                     // nil: the event wait when the config names a broker, else polling
+	join         joinFunc                   // client mode's tailnet join; joinTailnet when nil
+	startSession func(jobPath string) error // starts the job's session; a detached `cistore session` when nil
+	now          func() time.Time           // serve's clock; time.Now when nil
+	ready        func()                     // called once serve is subscribed
 }
 
 func main() {
 	home, _ := os.UserHomeDir()
-	a := &app{out: os.Stdout, errs: os.Stderr, environ: os.Environ(), home: home, waiter: newPollWaiter(realClock{})}
+	a := &app{out: os.Stdout, errs: os.Stderr, environ: os.Environ(), home: home}
 	os.Exit(a.run(os.Args[1:]))
 }
 
@@ -85,7 +88,7 @@ func (a *app) run(args []string) int {
 	}
 	commands := map[string]func([]string) error{
 		"put": a.put, "put-dir": a.putDir, "get": a.get, "list": a.list, "sync": a.sync,
-		"presign": a.presign, "wait": a.wait, "serve": a.serve, "token": a.token,
+		"presign": a.presign, "wait": a.wait, "serve": a.serve, "token": a.token, "end": a.end, "session": a.session,
 	}
 	command, ok := commands[args[0]]
 	if !ok {

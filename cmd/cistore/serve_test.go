@@ -99,14 +99,15 @@ func (c *testClock) advance(d time.Duration) {
 // env is a real nats-server on brokerconf's config, `cistore serve` running against it with a fake bucket and a fake
 // Tailscale API, and a driver connection.
 type env struct {
-	t      *testing.T
-	srv    *server.Server
-	s3     *fakeS3
-	ts     *fakeTailscale
-	clock  *testClock
-	errs   *syncBuffer
-	config string
-	driver *nats.Conn
+	t       *testing.T
+	srv     *server.Server
+	s3      *fakeS3
+	ts      *fakeTailscale
+	clock   *testClock
+	errs    *syncBuffer
+	config  string
+	secrets string
+	driver  *nats.Conn
 }
 
 func newEnv(t *testing.T) *env {
@@ -139,6 +140,7 @@ client_secret = "TS_SECRET"
 `, e.srv.ClientURL(), slash(filepath.Join(broker, brokerconf.ServeCred)), slash(filepath.Join(broker, brokerconf.DriverCred)),
 		slash(filepath.Join(broker, brokerconf.IssuerSeedFile)), testPodTag, e.ts.URL))
 	secrets := filepath.Join(dir, "secrets.env")
+	e.secrets = secrets
 	write(t, secrets, fmt.Sprintf("EP=%s\nBK=bkt\nKID=%s\nSEC=%s\nTS_ID=ts-client-id\nTS_SECRET=ts-client-secret\n", e.s3.URL, testKeyID, testSecret))
 
 	ready := make(chan struct{})
@@ -234,7 +236,7 @@ func TestTokenHoldsTheJobFolderForAtMost12hWithASingleUseTailscaleKey(t *testing
 	}
 	var got map[string]string
 	data, err := os.ReadFile(out)
-	if err != nil || json.Unmarshal(data, &got) != nil || len(got) != 2 {
+	if err != nil || json.Unmarshal(data, &got) != nil || len(got) != 3 || got["broker"] != e.srv.ClientURL() {
 		t.Fatalf("job file: %q %v", data, err)
 	}
 	if info, _ := os.Stat(out); info.Mode().Perm()&0o077 != 0 && os.PathSeparator == '/' {

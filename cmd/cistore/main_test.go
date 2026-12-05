@@ -58,7 +58,8 @@ func (f *fakeS3) serve(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "<Error><Code>AccessDenied</Code><Message>key %s secret %s url %s</Message></Error>", testKeyID, testSecret, r.URL.String())
 		return
 	}
-	if !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential="+testKeyID+"/") {
+	presigned := strings.HasPrefix(r.URL.Query().Get("X-Amz-Credential"), testKeyID+"/") && r.URL.Query().Get("X-Amz-Signature") != ""
+	if !presigned && !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential="+testKeyID+"/") {
 		w.WriteHeader(403)
 		return
 	}
@@ -69,7 +70,7 @@ func (f *fakeS3) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodPut:
 		data, _ := io.ReadAll(r.Body)
-		if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != r.Header.Get("X-Amz-Content-Sha256") {
+		if sum := sha256.Sum256(data); !presigned && hex.EncodeToString(sum[:]) != r.Header.Get("X-Amz-Content-Sha256") {
 			w.WriteHeader(400)
 			return
 		}
@@ -271,7 +272,7 @@ func TestWaitPollsAtMostOnceEveryTenSeconds(t *testing.T) {
 	flags := f.project(t)
 
 	code, out, errs := run(t, newPollWaiter(clock), append([]string{"wait", "ci/done", "--timeout", "120"}, flags...)...)
-	if code != 0 || !strings.HasPrefix(out, "found ci/done") {
+	if want := sha256.Sum256([]byte("x")); code != 0 || out != "stored "+hex.EncodeToString(want[:])+"\n" {
 		t.Fatalf("code %d out %q err %q", code, out, errs)
 	}
 	if len(polls) != 5 {

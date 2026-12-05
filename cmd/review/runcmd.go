@@ -69,7 +69,7 @@ func runCommand(args []string, out, errs io.Writer) (int, error) {
 		Dial: func(a pool.PodAccess) run.Pod {
 			return run.SSHPod{Client: ssh, Target: podssh.Target{Address: a.Address, Port: a.Port, User: a.User}, HostKey: a.HostKey}
 		},
-		Publisher: publish.Git{RepoURL: cfg.Git.RepoURL, Ref: cfg.Git.RecordRef, AuthorName: cfg.Git.AuthorName, AuthorEmail: cfg.Git.AuthorEmail, DeployKey: deployKey},
+		Publisher: publish.For(cfg, deployKey),
 		Clock:     realClock{},
 		Say:       func(line string) { fmt.Fprintln(errs, line) },
 	}

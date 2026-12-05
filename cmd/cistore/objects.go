@@ -94,6 +94,16 @@ func (a *app) put(args []string) error {
 		return err
 	}
 	key, file := pos[0], pos[1]
+	if job := a.jobFileOf(); job != "" {
+		if *ifAbsent {
+			return usageErr("put: --if-absent needs the bucket key, which a job's session does not hold")
+		}
+		if err := a.putViaSession(job, key, file); err != nil {
+			return fmt.Errorf("put %s: %w", key, err)
+		}
+		fmt.Fprintln(a.out, "put "+key)
+		return nil
+	}
 	cl, err := a.open(c)
 	if err != nil {
 		return err
@@ -127,22 +137,9 @@ func joinKey(prefix, rel string) string {
 	return prefix + "/" + rel
 }
 
-func (a *app) putDir(args []string) error {
-	fs, c := newFlags("put-dir")
-	noOverwrite := fs.Bool("no-overwrite", false, "")
-	pos, err := parse(fs, args, 2, 0)
-	if err != nil {
-		return err
-	}
-	prefix, folder := pos[0], pos[1]
-	if info, err := os.Lstat(folder); err != nil || !info.IsDir() {
-		return errors.New(folder + " is not a folder (a link to one is refused)")
-	}
-	cl, err := a.open(c)
-	if err != nil {
-		return err
-	}
-	var put, skipped int
+// eachFile calls fn for each regular file under folder (rel is its slash name under folder); anything else is skipped
+// and said so.
+func (a *app) eachFile(folder string, fn func(rel, path string) error) (skipped int, err error) {
 	err = filepath.WalkDir(folder, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return errors.New("cannot read " + p + ": " + reason(err))
@@ -157,6 +154,31 @@ func (a *app) putDir(args []string) error {
 			skipped++
 			return nil
 		}
+		return fn(rel, p)
+	})
+	return skipped, err
+}
+
+func (a *app) putDir(args []string) error {
+	fs, c := newFlags("put-dir")
+	noOverwrite := fs.Bool("no-overwrite", false, "")
+	pos, err := parse(fs, args, 2, 0)
+	if err != nil {
+		return err
+	}
+	prefix, folder := pos[0], pos[1]
+	if info, err := os.Lstat(folder); err != nil || !info.IsDir() {
+		return errors.New(folder + " is not a folder (a link to one is refused)")
+	}
+	if job := a.jobFileOf(); job != "" {
+		return a.putDirViaSession(job, prefix, folder, *noOverwrite)
+	}
+	cl, err := a.open(c)
+	if err != nil {
+		return err
+	}
+	var put, same int
+	others, err := a.eachFile(folder, func(rel, p string) error {
 		key := joinKey(prefix, rel)
 		var sha string
 		if *noOverwrite {
@@ -164,7 +186,7 @@ func (a *app) putDir(args []string) error {
 				return err
 			} else if found {
 				fmt.Fprintln(a.out, "skip "+key+" (exists)")
-				skipped++
+				same++
 				return nil
 			}
 		}
@@ -181,7 +203,7 @@ func (a *app) putDir(args []string) error {
 				return err
 			} else if found && obj.SHA256 == sha {
 				fmt.Fprintln(a.out, "skip "+key+" (same)")
-				skipped++
+				same++
 				return nil
 			}
 		}
@@ -195,7 +217,7 @@ func (a *app) putDir(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(a.out, "put-dir: %d put, %d skipped\n", put, skipped)
+	fmt.Fprintf(a.out, "put-dir: %d put, %d skipped\n", put, same+others)
 	return nil
 }
 
@@ -403,5 +425,28 @@ func (a *app) presign(args []string) error {
 		return err
 	}
 	fmt.Fprintln(a.out, cl.Presign(method, pos[1], *ttl))
+	return nil
+}
+
+// putDirViaSession is put-dir in client mode: every regular file goes through the session. There is no bucket key to
+// ask what is stored, so nothing is skipped as unchanged and --no-overwrite is refused.
+func (a *app) putDirViaSession(job, prefix, folder string, noOverwrite bool) error {
+	if noOverwrite {
+		return usageErr("put-dir: --no-overwrite needs the bucket key, which a job's session does not hold")
+	}
+	var put int
+	others, err := a.eachFile(folder, func(rel, p string) error {
+		key := joinKey(prefix, rel)
+		if err := a.putViaSession(job, key, p); err != nil {
+			return fmt.Errorf("put %s: %w", key, err)
+		}
+		fmt.Fprintln(a.out, "put "+key)
+		put++
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(a.out, "put-dir: %d put, %d skipped\n", put, others)
 	return nil
 }

@@ -57,7 +57,7 @@ func (a *app) token(args []string) error {
 	if !r.OK {
 		return errors.New("token: refused: " + r.Error)
 	}
-	data, _ := json.Marshal(map[string]string{"token": r.Token, "ts_auth_key": r.TSAuthKey})
+	data, _ := json.Marshal(jobFile{Token: r.Token, TSAuthKey: r.TSAuthKey, Broker: cfg.Broker.URL})
 	if err := os.WriteFile(*out, data, 0o600); err != nil {
 		return errors.New("token: cannot write " + *out)
 	}

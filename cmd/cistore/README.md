@@ -14,6 +14,7 @@ cistore presign put|get KEY --ttl DURATION
 cistore wait KEY --timeout SECONDS
 cistore serve
 cistore token --kind KIND --job ID --out FILE [--ttl DURATION]
+cistore end
 ```
 
 Every command also takes `--config FILE` and `--secrets-file FILE` (repeatable).
@@ -74,8 +75,14 @@ values; lines end at CR, CRLF or LF only. A line outside the format is refused b
   stores none). `--only` takes comma separated globs matched against the name under PREFIX and its last element.
 * `presign`: prints a URL for one GET or PUT, valid for `--ttl` (`15m`, at most `168h`). The URL is the output; errors
   never print one.
-* `wait`: exits 0 with `found KEY` when the key exists, 1 when `--timeout` seconds pass. It polls with HEAD at most once
-  every 10 s inside the process.
+* `wait`: subscribes to `cistore.written.<key>` first (driver login, `[broker] url` and `driver_credentials`), then looks at
+  the bucket once with HEAD, then waits for the event until `--timeout` seconds pass (exit 1). After every reconnect it
+  looks at the bucket again, and while the connection is down every 10 s (an event sent while it was down is lost: the
+  broker keeps no history). It prints one line, `event SHA256` (the hash in the event serve relayed) or `stored SHA256`
+  (the hash the object stores, read from the bucket: a write made before the subscription, or while the connection was
+  down; `-` when it stores none). Only the `event` source comes from a live relay; a caller that accepts a result on
+  `stored` accepts what the job set as the object's metadata. With no `[broker] url` in the config, or when the broker
+  cannot be reached at all, it polls with HEAD at most once every 10 s and prints `stored SHA256`.
 
 * `serve`: the job broker, run beside the nats-server `pod-pool broker-config` configures, as the bucket's only holder of
   the key on that side. It makes an Ed25519 key at start (state is in memory only; a restart ends every token) and
@@ -96,8 +103,25 @@ values; lines end at CR, CRLF or LF only. A line outside the format is refused b
     `cistore.written.ci.runs.j1.result%2Ejson`. Subscribe to a folder with `cistore.written.ci.runs.j1.>`; decode a token
     with a percent-decode.
   Replies carry a one-line reason when refused. `serve` logs the reasons, never a token, a key or a link.
-* `token`: connects with the driver login, asks `serve` (10 s in all) and writes `{"token","ts_auth_key"}` to `--out`
-  with mode 0600. The values go nowhere else: not stdout, not stderr. `--ttl` defaults to the 12 h maximum.
+* `token`: connects with the driver login, asks `serve` (10 s in all) and writes `{"token","ts_auth_key","broker"}` to
+  `--out` with mode 0600 (`broker` is `[broker] url`, which the job must reach over the tailnet). The values go nowhere else: not stdout, not stderr. `--ttl` defaults to the 12 h maximum.
+
+## Client mode (a job's pod)
+
+When `CISTORE_JOB_FILE` names a file that exists, `put` and `put-dir` run in client mode: no config or secrets file is read
+and no bucket credential is used. The first call starts one session process (detached; `cistore session --job-file F` is
+how, and is not called by hand). It joins the tailnet with Go `tsnet` (ephemeral node, the job file's one-use key, state in
+`FILE.d/ts`), connects to the broker with the token and `_INBOX_<id>` inbox prefix, and serves later calls over a unix socket
+`FILE.d/s`. Each file is uploaded through a link `serve` signs (`cistore.job.<id>.link`), then announced
+(`cistore.job.<id>.written`, with the sha256 the session computed). `put --if-absent`, `put-dir --no-overwrite` and the
+skipping of unchanged files need the bucket key and are refused or not done in this mode.
+
+The socket's folder `FILE.d` is made 0700 beside the job file: only the user that owns the job file (root on a pod) can reach
+the session, so tests that run as another user cannot use it. The folder holding the job file must not be writable by others.
+
+`cistore end` is the job's last call: it ends the session, which removes the socket, the tailnet state and the job file. The
+token's expiry is the hard stop (the session ends itself). A session that could not come up leaves the job file, so the next
+call tries again. Limits: joining the tailnet and connecting 60 s, an upload 120 s; a failure is one line and exit 1.
 
 Time limits: an upload and any other single call 120 s, a download 15 minutes.
 

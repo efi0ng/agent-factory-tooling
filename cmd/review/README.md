@@ -4,8 +4,8 @@ A code review of a branch on a leased pod, one pass over everything the branch c
 agent run by the project's own commands) reads the branch's diff against its base, with the full source checked out for
 context, and writes `findings.json`: whether each claim of the plan's evidence plan is shown, correctness findings
 each with a catching test, and push-back points. The tests run, a second pass judges each failure (code bug or wrong
-test), and a correctness finding is confirmed only when its test failed and was judged a code bug. The record is kept on
-a branch of the project's repository; a result file says what was found and what it cost.
+test), and a correctness finding is confirmed only when its test failed and was judged a code bug. The record is kept in a local folder (`record_dir`; nothing is pushed), or on
+a branch of the project's repository with `git.record_ref`; a result file says what was found and what it cost.
 
 The pod comes from [`pod-pool`](../pod-pool): `review` requests a lease, renews it every `renew_minutes`, runs the job
 over SSH with the host key the grant gives, and releases it on every path. Nothing is rented before a request is
@@ -30,8 +30,8 @@ run under `work_dir`:
 4. runs `commands.report` (first line: the harness version) and each test entry's command, in order;
 5. when tests failed, runs `commands.run` again on the triage prompt, the failures and their output; the pass must not
    edit: if the clone or the catch folder differ after it, its verdicts are dropped;
-6. brings the record back, scrubs both keys from every file (whole, and line by line for a multi-line key), pushes it to
-   `git.record_ref` under `git.record_folder/<run id>/`; a record that cannot be scrubbed is not pushed, only its outcome.
+6. brings the record back, scrubs both keys from every file (whole, and line by line for a multi-line key), writes it to
+   `<record_dir>/<run id>/`, or, with `git.record_ref`, pushes it there under `git.record_folder/<run id>/` (the same layout); a record that cannot be scrubbed is not pushed, only its outcome.
 
 The pod's image must provide `git` and an ssh client (the run needs them before any setup; nothing is bootstrapped): a pod
 without them fails the run with "git is not installed on the pod image". Locally, `git` and `ssh` must be on the PATH for
@@ -85,15 +85,16 @@ pod_cap_usd = 0.50
 work_dir = "/work/review"
 base_branch = "main"
 work_user = "worker"               # optional
+record_dir = "/home/me/records"    # with no git.record_ref: where each run's record goes, as <record_dir>/<run id>/
 
 [pool]
 url = "nats://100.64.0.1:4222"
 credentials_file = "/path/agent.json"
 
 [git]
-repo_url = "git@example.com:org/repo.git"
-record_ref = "records"
-record_folder = "review"
+repo_url = "git@example.com:org/repo.git"   # cloned on the pod with the deploy key
+# record_ref = "records"             # optional: push the record to this branch instead (needs record_folder, and no record_dir)
+# record_folder = "review"
 author_name = "reviewer"
 author_email = "reviewer@example.com"
 
