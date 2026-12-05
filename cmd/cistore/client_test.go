@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,6 +118,25 @@ func TestClientPutGoesThroughLinksAndCallsShareOneSession(t *testing.T) {
 		t.Errorf("a key outside the folder: %d %q", code, msg)
 	}
 
+	// The hash is signed into the link: another header value, or none, is refused; the declared one is accepted.
+	nc9, _ := e.job("j9")
+	link := ask(t, nc9, "cistore.job.j9.link", keyRequest{Key: "ci-logs/runs/j9/x.txt", SHA256: sum("right")})
+	upload := func(header string) int {
+		req, _ := http.NewRequest(http.MethodPut, link.URL, strings.NewReader("right"))
+		if header != "" {
+			req.Header.Set("X-Amz-Meta-Sha256", header)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal("upload failed")
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if codes := [3]int{upload(sum("other")), upload(""), upload(sum("right"))}; codes != [3]int{403, 403, 200} {
+		t.Errorf("link used with another header, none, the declared one: %v; want 403 403 200", codes)
+	}
+
 	if code := a.run([]string{"end"}); code != 0 {
 		t.Fatalf("end: %d %s", code, a.errs.(*syncBuffer))
 	}
@@ -191,9 +211,9 @@ func (p *proxy) restore() {
 	p.down = false
 }
 
-// Claim: `wait` finds a write made before it subscribed (the event is gone, the bucket check finds it), an event that
-// arrives while it waits, and a write made while its connection was down (the check after the reconnect finds it);
-// each prints where the hash came from.
+// Claim: `wait` prints the hash of the event serve relayed for a write made before it subscribed (serve's record), for
+// one that arrives while it waits, and for one made while its connection was down (asked again after the reconnect);
+// an object with a header but no event is `stored`, never `event`.
 func TestWaitCatchesAnEarlyWriteALiveEventAndAWriteAcrossAReconnect(t *testing.T) {
 	e := newEnv(t)
 	nc, _ := e.job("j1")
@@ -242,7 +262,7 @@ func TestWaitCatchesAnEarlyWriteALiveEventAndAWriteAcrossAReconnect(t *testing.T
 	early := "ci-logs/runs/j1/early.json"
 	sha := seed(early, "early")
 	announce(early, sha) // before the wait subscribes
-	expect(waitFor(e.config, early), "stored "+sha)
+	expect(waitFor(e.config, early), "event "+sha)
 
 	drain := func() {
 		for len(heads) > 0 {
@@ -269,5 +289,9 @@ func TestWaitCatchesAnEarlyWriteALiveEventAndAWriteAcrossAReconnect(t *testing.T
 	acrossSHA := seed(across, "across")
 	announce(across, acrossSHA) // lost: the waiter's connection is down
 	p.restore()
-	expect(got, "stored "+acrossSHA)
+	expect(got, "event "+acrossSHA)
+
+	forged := "ci-logs/runs/j1/forged.json" // written with the bucket key: no job announced it
+	forgedSHA := seed(forged, "forged")
+	expect(waitFor(e.config, forged), "stored "+forgedSHA)
 }

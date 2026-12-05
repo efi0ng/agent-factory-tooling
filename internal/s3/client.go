@@ -233,9 +233,9 @@ func (c *Client) List(ctx context.Context, prefix string) ([]Object, error) {
 	}
 }
 
-// Presign is a URL that lets its holder do method (GET or PUT) on key for ttl.
-func (c *Client) Presign(method, key string, ttl time.Duration) string {
-	return sigv4.Presign(method, c.target(key, nil), ttl, c.creds, c.region, c.Now())
+// Presign is a URL that lets its holder do method (GET or PUT) on key for ttl, sending exactly the headers in signed.
+func (c *Client) Presign(method, key string, ttl time.Duration, signed map[string]string) string {
+	return sigv4.Presign(method, c.target(key, nil), ttl, c.creds, c.region, c.Now(), signed)
 }
 
 // The sha256 of no bytes: the payload hash of a request without a body.

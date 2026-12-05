@@ -20,6 +20,7 @@ const (
 	subjectTokenRequest = "cistore.token.request"
 	subjectJobLink      = "cistore.job.*.link"
 	subjectJobWritten   = "cistore.job.*.written"
+	subjectLookup       = "cistore.lookup"
 	subjectCallout      = "$SYS.REQ.USER.AUTH"
 	writtenPrefix       = "cistore.written."
 )

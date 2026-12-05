@@ -42,18 +42,31 @@ func Sign(req *http.Request, payloadHash string, c Creds, region string, t time.
 		algorithm, c.KeyID, scope, signed, sig))
 }
 
-// Presign returns u as a URL that carries its own signature for method, valid for ttl from t. Only the host is signed.
-func Presign(method string, u *url.URL, ttl time.Duration, c Creds, region string, t time.Time) string {
+// Presign returns u as a URL that carries its own signature for method, valid for ttl from t. The host is signed, and
+// each header in signed (lower-case name, value): whoever uses the URL must send exactly those headers.
+func Presign(method string, u *url.URL, ttl time.Duration, c Creds, region string, t time.Time, signed map[string]string) string {
 	t = t.UTC()
 	q := u.Query()
 	q.Set("X-Amz-Algorithm", algorithm)
 	q.Set("X-Amz-Credential", c.KeyID+"/"+credentialScope(t, region))
 	q.Set("X-Amz-Date", t.Format(timeFormat))
 	q.Set("X-Amz-Expires", fmt.Sprint(int64(ttl.Seconds())))
-	q.Set("X-Amz-SignedHeaders", "host")
+	names := []string{"host"}
+	values := map[string]string{"host": u.Host}
+	for name, v := range signed {
+		names = append(names, name)
+		values[name] = strings.Join(strings.Fields(v), " ")
+	}
+	sort.Strings(names)
+	var block strings.Builder
+	for _, name := range names {
+		block.WriteString(name + ":" + values[name] + "\n")
+	}
+	list := strings.Join(names, ";")
+	q.Set("X-Amz-SignedHeaders", list)
 	query := canonicalQuery(q)
 	canonical := strings.Join([]string{
-		method, canonicalURI(u), query, "host:" + u.Host + "\n", "host", UnsignedPayload,
+		method, canonicalURI(u), query, block.String(), list, UnsignedPayload,
 	}, "\n")
 	sig := signature(c, region, t, canonical)
 	return u.Scheme + "://" + u.Host + canonicalURI(u) + "?" + query + "&X-Amz-Signature=" + sig

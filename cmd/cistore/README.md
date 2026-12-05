@@ -75,14 +75,17 @@ values; lines end at CR, CRLF or LF only. A line outside the format is refused b
   stores none). `--only` takes comma separated globs matched against the name under PREFIX and its last element.
 * `presign`: prints a URL for one GET or PUT, valid for `--ttl` (`15m`, at most `168h`). The URL is the output; errors
   never print one.
-* `wait`: subscribes to `cistore.written.<key>` first (driver login, `[broker] url` and `driver_credentials`), then looks at
-  the bucket once with HEAD, then waits for the event until `--timeout` seconds pass (exit 1). After every reconnect it
-  looks at the bucket again, and while the connection is down every 10 s (an event sent while it was down is lost: the
-  broker keeps no history). It prints one line, `event SHA256` (the hash in the event serve relayed) or `stored SHA256`
-  (the hash the object stores, read from the bucket: a write made before the subscription, or while the connection was
-  down; `-` when it stores none). Only the `event` source comes from a live relay; a caller that accepts a result on
-  `stored` accepts what the job set as the object's metadata. With no `[broker] url` in the config, or when the broker
-  cannot be reached at all, it polls with HEAD at most once every 10 s and prints `stored SHA256`.
+* `wait`: subscribes to `cistore.written.<key>` first (driver login, `[broker] url` and `driver_credentials`), then asks
+  serve for its record of the key (`cistore.lookup`), then looks at the bucket once with HEAD, then waits for the event
+  until `--timeout` seconds pass (exit 1). After every reconnect it asks and looks again, and while the connection is down
+  it looks at the bucket every 10 s (the broker keeps no history, so serve's record is what an early or lost event leaves).
+  It prints one line: `event SHA256` whenever the hash is of an event serve relayed for the job's token (live, or from
+  serve's record), and `stored SHA256` only when the object exists but serve has no event for it (or serve is not
+  reachable and the wait polls); `-` when the object stores no hash. Only `event` has provenance: the daemon accepts a
+  lost-connection result on `event` alone and then runs `get --sha256 <that hash>`; `stored` is a header that anyone
+  holding the bucket key can rewrite, and also appears for an upload whose event is still on its way. With no `[broker]
+  url` in the config, or when the broker cannot be reached at all, it polls with HEAD at most once every 10 s and
+  prints `stored SHA256`.
 
 * `serve`: the job broker, run beside the nats-server `pod-pool broker-config` configures, as the bucket's only holder of
   the key on that side. It makes an Ed25519 key at start (state is in memory only; a restart ends every token) and
@@ -95,13 +98,17 @@ values; lines end at CR, CRLF or LF only. A line outside the format is refused b
   * the broker's auth callout: a connection whose token is signed by this `serve` and not expired becomes a user that
     may publish `cistore.job.<id>.>` and subscribe `_INBOX_<id>.>` (so a client sets `nats.CustomInboxPrefix("_INBOX_<id>")`)
     until the token expires. Everything else is refused.
-  * `cistore.job.<id>.link`, `{"key"}`: replies `{"ok":true,"url"}`, a put link for that one object, valid 15 minutes,
+  * `cistore.job.<id>.link`, `{"key","sha256"}` (the file's hash, 64 lower-case hex, needed): replies `{"ok":true,"url"}`, a put
+    link for that one object with the header `x-amz-meta-sha256: <sha256>` signed into it (whoever uses it must send that
+    header with that value, so the stored hash is what the job declared), valid 15 minutes,
     only for a key under the job's folder made of `A-Za-z0-9 ._-+=,@~` and `/` (no empty, `.` or `..` part, no `%`).
   * `cistore.job.<id>.written`, `{"key","sha256","size"}`: re-published, for a key inside that job's own folder only, as
     `cistore.written.<key>` with the same body. In the subject `/` becomes `.` and every other byte but `A-Za-z0-9_-`
     becomes `%XX`, so a name can never add a token or a wildcard: `ci/runs/j1/result.json` is
     `cistore.written.ci.runs.j1.result%2Ejson`. Subscribe to a folder with `cistore.written.ci.runs.j1.>`; decode a token
     with a percent-decode.
+  * `cistore.lookup` (drivers only), `{"key"}`: replies the last event relayed for that key, `{"ok":true,"sha256","size"}`, or
+    `{"ok":false,"error":"none"}`. Serve keeps them in memory for 12 h; a restart loses them (its tokens die too).
   Replies carry a one-line reason when refused. `serve` logs the reasons, never a token, a key or a link.
 * `token`: connects with the driver login, asks `serve` (10 s in all) and writes `{"token","ts_auth_key","broker"}` to
   `--out` with mode 0600 (`broker` is `[broker] url`, which the job must reach over the tailnet). The values go nowhere else: not stdout, not stderr. `--ttl` defaults to the 12 h maximum.

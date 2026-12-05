@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/efi0ng/agent-factory-tooling/internal/sigv4"
 )
 
 const (
@@ -58,7 +61,7 @@ func (f *fakeS3) serve(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "<Error><Code>AccessDenied</Code><Message>key %s secret %s url %s</Message></Error>", testKeyID, testSecret, r.URL.String())
 		return
 	}
-	presigned := strings.HasPrefix(r.URL.Query().Get("X-Amz-Credential"), testKeyID+"/") && r.URL.Query().Get("X-Amz-Signature") != ""
+	presigned := f.presignedOK(r)
 	if !presigned && !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential="+testKeyID+"/") {
 		w.WriteHeader(403)
 		return
@@ -357,4 +360,29 @@ func TestListAndSyncAskTheBucketPath(t *testing.T) {
 	if data, _ := os.ReadFile(filepath.Join(dest, "sub", "b.txt")); string(data) != "b" {
 		t.Errorf("sync wrote %q", data)
 	}
+}
+
+// presignedOK checks a presigned request the way S3 does: it recomputes the signature from the request's own method,
+// path, query and the headers named in X-Amz-SignedHeaders (read from the request), so a link used with another
+// header value, or without a signed header, is not accepted.
+func (f *fakeS3) presignedOK(r *http.Request) bool {
+	q := r.URL.Query()
+	given := q.Get("X-Amz-Signature")
+	if given == "" || !strings.HasPrefix(q.Get("X-Amz-Credential"), testKeyID+"/") {
+		return false
+	}
+	signed := map[string]string{}
+	for _, name := range strings.Split(q.Get("X-Amz-SignedHeaders"), ";") {
+		if name != "host" {
+			signed[name] = r.Header.Get(name)
+		}
+	}
+	date, err := time.Parse("20060102T150405Z", q.Get("X-Amz-Date"))
+	secs, err2 := strconv.Atoi(q.Get("X-Amz-Expires"))
+	if err != nil || err2 != nil {
+		return false
+	}
+	u := &url.URL{Scheme: "http", Host: r.Host, Path: r.URL.Path}
+	want := sigv4.Presign(r.Method, u, time.Duration(secs)*time.Second, sigv4.Creds{KeyID: testKeyID, Secret: testSecret}, "us-east-1", date, signed)
+	return strings.HasSuffix(want, "&X-Amz-Signature="+given)
 }

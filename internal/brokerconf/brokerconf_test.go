@@ -135,16 +135,21 @@ func TestCalloutKeepsEveryStaticLoginAndServeAndDriverHoldTheirRights(t *testing
 
 	requests, _ := serve.SubscribeSync("cistore.token.request")
 	jobs, _ := serve.SubscribeSync("cistore.job.*.link")
+	lookups, _ := serve.SubscribeSync("cistore.lookup")
 	written, _ := driver.SubscribeSync("cistore.written.>")
 	serve.Flush()
 	driver.Flush()
 	driver.Publish("cistore.token.request", []byte("t"))
 	serve.Publish("cistore.written.a.b", []byte("w"))
+	driver.Publish("cistore.lookup", []byte("k"))
 	driver.Publish("cistore.job.x.link", []byte("no"))
 	driver.Publish("cistore.written.x", []byte("no"))
 	driver.Flush()
 	if m, err := requests.NextMsg(2 * time.Second); err != nil || string(m.Data) != "t" {
 		t.Errorf("serve did not get the token request: %v", err)
+	}
+	if m, err := lookups.NextMsg(2 * time.Second); err != nil || string(m.Data) != "k" {
+		t.Errorf("serve did not get the driver's lookup: %v", err)
 	}
 	if m, err := written.NextMsg(2 * time.Second); err != nil || string(m.Data) != "w" {
 		t.Errorf("the driver did not hear written: %v", err)

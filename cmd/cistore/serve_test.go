@@ -27,6 +27,9 @@ import (
 
 const testPodTag = "tag:example-pod"
 
+// anySHA is a well-formed hash for a link or an event.
+var anySHA = strings.Repeat("ab", 32)
+
 // fakeTailscale is the part of the Tailscale API serve calls, on 127.0.0.1. It records what was asked for.
 type fakeTailscale struct {
 	*httptest.Server
@@ -275,7 +278,7 @@ func TestTokenHoldsTheJobFolderForAtMost12hWithASingleUseTailscaleKey(t *testing
 func TestCalloutGrantsOneJobAndRefusesBadTokens(t *testing.T) {
 	e := newEnv(t)
 	nc, perms := e.job("j1")
-	if r := ask(t, nc, "cistore.job.j1.link", keyRequest{Key: "ci-logs/runs/j1/a.txt"}); !r.OK {
+	if r := ask(t, nc, "cistore.job.j1.link", keyRequest{Key: "ci-logs/runs/j1/a.txt", SHA256: anySHA}); !r.OK {
 		t.Fatalf("own link: %+v", r)
 	}
 	nc.Publish("cistore.job.j2.link", []byte("{}"))
@@ -351,7 +354,7 @@ func TestBadIdsAndKindsAndASecondTokenAreRefused(t *testing.T) {
 func TestLinksAreSignedOnlyInsideTheJobsFolder(t *testing.T) {
 	e := newEnv(t)
 	nc, _ := e.job("j1")
-	good := ask(t, nc, "cistore.job.j1.link", keyRequest{Key: "ci-logs/runs/j1/out/a b.txt"})
+	good := ask(t, nc, "cistore.job.j1.link", keyRequest{Key: "ci-logs/runs/j1/out/a b.txt", SHA256: anySHA})
 	link, err := url.Parse(good.URL)
 	if err != nil || !good.OK || link.Query().Get("X-Amz-Expires") != "900" || !strings.HasSuffix(link.EscapedPath(), "/ci-logs/runs/j1/out/a%20b.txt") {
 		t.Fatalf("link %+v %v", good, err)
@@ -359,9 +362,14 @@ func TestLinksAreSignedOnlyInsideTheJobsFolder(t *testing.T) {
 	for _, key := range []string{"ci-logs/runs/j2/result.json", "ci-logs/runs/j1/../j2/result.json", "ci-logs/runs/j1/%2e%2e/j2/result.json",
 		"ci-logs/runs/j1/%2E%2E/x", "ci-logs/runs/j1/", "ci-logs/runs/j1", "/ci-logs/runs/j1/x", "ci-logs/runs/j1/a//b", "ci-logs/runs/j1/..",
 		"ci-logs/runs/j1/a\\b", "ci-logs/scheduled/j1/x", "ci-logs/runs/j10/x", "other/x", ""} {
-		r := ask(t, nc, "cistore.job.j1.link", keyRequest{Key: key})
+		r := ask(t, nc, "cistore.job.j1.link", keyRequest{Key: key, SHA256: anySHA})
 		if r.OK || r.URL != "" || r.Error == "" || strings.ContainsAny(r.Error, "?\n") {
 			t.Errorf("key %q: %+v", key, r)
+		}
+	}
+	for _, bad := range []string{"", "short", strings.Repeat("AB", 32)} {
+		if r := ask(t, nc, "cistore.job.j1.link", keyRequest{Key: "ci-logs/runs/j1/a.txt", SHA256: bad}); r.OK || r.URL != "" {
+			t.Errorf("a link without a good sha256 (%q): %+v", bad, r)
 		}
 	}
 	if len(e.s3.objects) != 0 {

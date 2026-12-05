@@ -17,8 +17,8 @@ import (
 // otherwise polled; this fallback is the one exception).
 const pollEvery = 10 * time.Second
 
-// hit is what a wait found: where the hash came from ("event": the written event serve relayed; "stored": the hash
-// the bucket's object holds, from a HEAD) and the hash, empty when the object stores none.
+// hit is what a wait found: where the hash came from ("event": a written event serve relayed, live or from its record
+// of the key; "stored": the hash the bucket's object holds, from a HEAD, when serve has no event for it) and the hash, empty when the object stores none.
 type hit struct{ source, sha string }
 
 // checkFunc looks at the bucket once.
@@ -85,11 +85,11 @@ func (w *pollWaiter) Wait(ctx context.Context, _ string, timeout time.Duration, 
 	}
 }
 
-// eventWaiter hears serve's written events. It subscribes first, then looks at the bucket once (a write made before
-// the subscription is gone from the broker, which keeps no history), then waits for the event; after every
-// reconnect it looks at the bucket again (an event sent while the connection was down is lost too). While the
-// connection is down it also looks every recheck, so a broker that never comes back cannot stop a result from being
-// found. When the broker cannot be reached at all it hands over to fallback.
+// eventWaiter hears serve's written events. It subscribes first, then asks serve's record of the key (a write made
+// before the subscription is gone from the broker, which keeps no history; serve keeps the last event per key) and
+// looks at the bucket once, then waits for the event; after every reconnect it asks and looks again (an event sent
+// while the connection was down is lost too). While the connection is down it also looks at the bucket every
+// recheck, so a broker that never comes back cannot stop a result from being found. When the broker cannot be reached at all it hands over to fallback.
 type eventWaiter struct {
 	connect  func(opts ...nats.Option) (*nats.Conn, error)
 	fallback Waiter
@@ -118,7 +118,16 @@ func (w *eventWaiter) Wait(ctx context.Context, key string, timeout time.Duratio
 		return w.fallback.Wait(ctx, key, timeout, check)
 	}
 	defer sub.Unsubscribe()
-	if h, found, err := check(ctx); found || err != nil {
+	// probe asks serve's record of the key, then the bucket: a hash that serve relayed is the only trusted one.
+	probe := func() (hit, bool, error) {
+		if nc.IsConnected() {
+			if h, found := lookup(nc, key); found {
+				return h, true, nil
+			}
+		}
+		return check(ctx)
+	}
+	if h, found, err := probe(); found || err != nil {
 		return h, found, err
 	}
 	every := w.recheck
@@ -146,10 +155,24 @@ func (w *eventWaiter) Wait(ctx context.Context, key string, timeout time.Duratio
 		case <-ctx.Done():
 			return hit{}, false, ctx.Err()
 		}
-		if h, found, err := check(ctx); found || err != nil {
+		if h, found, err := probe(); found || err != nil {
 			return h, found, err
 		}
 	}
+}
+
+// lookupLimit is how long serve gets to answer a lookup.
+const lookupLimit = 5 * time.Second
+
+// lookup asks serve for the last written event it relayed for key.
+func lookup(nc *nats.Conn, key string) (hit, bool) {
+	data, _ := json.Marshal(keyRequest{Key: key})
+	msg, err := nc.Request(subjectLookup, data, lookupLimit)
+	var r reply
+	if err != nil || json.Unmarshal(msg.Data, &r) != nil || !r.OK || !validSHA256(r.SHA256) {
+		return hit{}, false
+	}
+	return hit{"event", r.SHA256}, true
 }
 
 func (a *app) wait(args []string) error {

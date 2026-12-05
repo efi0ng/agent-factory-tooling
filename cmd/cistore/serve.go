@@ -30,7 +30,7 @@ const jobsAccount = "CISTORE_JOBS"
 // bucketAPI is the part of the bucket serve uses.
 type bucketAPI interface {
 	List(ctx context.Context, prefix string) ([]s3.Object, error)
-	Presign(method, key string, ttl time.Duration) string
+	Presign(method, key string, ttl time.Duration, signed map[string]string) string
 }
 
 // jobServer answers token requests and the jobs' link and written subjects, and the broker's auth callout. State
@@ -49,6 +49,7 @@ type jobServer struct {
 	logf   func(format string, args ...any)
 	mu     sync.Mutex
 	issued map[string]issuedJob
+	events map[string]recordedEvent // the last written event relayed for each key (Decision 7); lost with a restart, like the tokens
 }
 
 type issuedJob struct {
@@ -63,7 +64,7 @@ func newJobServer(nc *nats.Conn, issuer nkeys.KeyPair, prefix string, kinds []st
 		return nil, err
 	}
 	s := &jobServer{nc: nc, prefix: strings.Trim(prefix, "/"), kinds: map[string]bool{}, tag: tag, issuer: issuer, pub: pub, priv: priv,
-		bucket: bucket, keys: keys, now: time.Now, logf: func(string, ...any) {}, issued: map[string]issuedJob{}}
+		bucket: bucket, keys: keys, now: time.Now, logf: func(string, ...any) {}, issued: map[string]issuedJob{}, events: map[string]recordedEvent{}}
 	for _, k := range kinds {
 		s.kinds[k] = true
 	}
@@ -80,7 +81,7 @@ func (s *jobServer) folderOf(kind, id string) (string, bool) {
 // start subscribes to everything serve answers.
 func (s *jobServer) start() error {
 	for subject, handler := range map[string]nats.MsgHandler{
-		subjectCallout: s.callout, subjectTokenRequest: s.tokenRequest, subjectJobLink: s.link, subjectJobWritten: s.written,
+		subjectCallout: s.callout, subjectTokenRequest: s.tokenRequest, subjectJobLink: s.link, subjectJobWritten: s.written, subjectLookup: s.lookup,
 	} {
 		if _, err := s.nc.Subscribe(subject, handler); err != nil {
 			return err
@@ -96,6 +97,8 @@ type reply struct {
 	Token     string `json:"token,omitempty"`
 	TSAuthKey string `json:"ts_auth_key,omitempty"`
 	URL       string `json:"url,omitempty"`
+	SHA256    string `json:"sha256,omitempty"` // a lookup: the event's hash
+	Size      int64  `json:"size,omitempty"`
 }
 
 func refusal(format string, args ...any) reply { return reply{Error: fmt.Sprintf(format, args...)} }
@@ -192,7 +195,8 @@ func (s *jobServer) jobOf(subject string) (id string, j issuedJob, why string) {
 }
 
 type keyRequest struct {
-	Key string `json:"key"`
+	Key    string `json:"key"`
+	SHA256 string `json:"sha256,omitempty"` // a link request: the hash of the file, signed into the link
 }
 
 // link signs a put link for one object inside the job's folder.
@@ -204,14 +208,16 @@ func (s *jobServer) link(msg *nats.Msg) {
 	case json.Unmarshal(msg.Data, &req) != nil:
 		why = "the request is not JSON"
 	default:
-		why = validKey(j.folder, req.Key)
+		if why = validKey(j.folder, req.Key); why == "" && !validSHA256(req.SHA256) {
+			why = "the request needs the file's sha256"
+		}
 	}
 	if why == "" {
 		bucket, err := s.bucket()
 		if err != nil {
 			why = "the bucket is not reachable"
 		} else {
-			s.respond(msg, reply{OK: true, URL: bucket.Presign("PUT", req.Key, linkLife)})
+			s.respond(msg, reply{OK: true, URL: bucket.Presign("PUT", req.Key, linkLife, map[string]string{"x-amz-meta-sha256": req.SHA256})})
 			return
 		}
 	}
@@ -223,6 +229,48 @@ type writtenEvent struct {
 	Key    string `json:"key"`
 	SHA256 string `json:"sha256"`
 	Size   int64  `json:"size"`
+}
+
+// recordedEvent is the last event relayed for a key.
+type recordedEvent struct {
+	ev writtenEvent
+	at time.Time
+}
+
+// record keeps the event for lookups, dropping what is older than a token can live.
+func (s *jobServer) record(ev writtenEvent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pruneEvents()
+	s.events[ev.Key] = recordedEvent{ev, s.now()}
+}
+
+func (s *jobServer) pruneEvents() {
+	now := s.now()
+	for k, r := range s.events {
+		if now.Sub(r.at) >= maxTokenLife {
+			delete(s.events, k)
+		}
+	}
+}
+
+// lookup answers a driver: the last event relayed for a key, or "none". A driver that missed the live event
+// (it was not subscribed yet, or its connection was down) takes its hash from here, never from the bucket.
+func (s *jobServer) lookup(msg *nats.Msg) {
+	var req keyRequest
+	if json.Unmarshal(msg.Data, &req) != nil {
+		s.respond(msg, refusal("the request is not JSON"))
+		return
+	}
+	s.mu.Lock()
+	s.pruneEvents()
+	r, ok := s.events[req.Key]
+	s.mu.Unlock()
+	if !ok {
+		s.respond(msg, refusal("none"))
+		return
+	}
+	s.respond(msg, reply{OK: true, SHA256: r.ev.SHA256, Size: r.ev.Size})
 }
 
 // written relays a job's announcement of a stored object to the drivers, only for a key in that job's own folder:
@@ -244,6 +292,7 @@ func (s *jobServer) written(msg *nats.Msg) {
 		s.respond(msg, refusal("%s", why))
 		return
 	}
+	s.record(ev)
 	data, _ := json.Marshal(ev)
 	if err := s.nc.Publish(writtenSubject(ev.Key), data); err != nil {
 		s.respond(msg, refusal("not relayed"))

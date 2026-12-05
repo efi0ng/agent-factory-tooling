@@ -424,7 +424,7 @@ func (a *app) presign(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(a.out, cl.Presign(method, pos[1], *ttl))
+	fmt.Fprintln(a.out, cl.Presign(method, pos[1], *ttl, nil))
 	return nil
 }
 
