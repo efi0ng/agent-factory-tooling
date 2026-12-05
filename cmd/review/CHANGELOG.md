@@ -1,5 +1,9 @@
 # review changelog
 
+## 0.3.0
+
+`review` takes its tests as a list: `[[tests]]` entries `{dir, command, format}`, format `pytest` (as before) or `gotest` (reads `go test -json`: failures by package and test name with their output, a build error as its package). The writer is told every folder and its format; the triage is fed failures of both kinds with the same verdicts schema. A file with `catch_dir` and `commands.test` still works as one pytest entry; giving both forms is refused. An older `review` refuses `[[tests]]` ("unknown key"), so move the pin before adding it.
+
 ## 0.2.1
 
 The pod start script it shares with pod-pool runs apt-get only for what the image lacks (sshd, curl). No change to a review file.
