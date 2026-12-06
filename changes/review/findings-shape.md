@@ -1,2 +1,0 @@
-PATCH
-The shape `review` appends to the prompt asks for `how` only on an evidence claim that is not shown (a shown claim is `{claim, shown: true}`), and gives the form of a correctness `title` and a push-back `point`: one claim, evidence as references with their result, nothing about how the reviewer worked. The keys do not change; `findings.json` with or without `how` parses and counts alike, so an older prompt still works.
