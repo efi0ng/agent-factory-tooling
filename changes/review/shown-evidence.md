@@ -1,0 +1,2 @@
+PATCH
+The shape `review` appends to the prompt asks for a `how` on every evidence claim again. For a claim that is shown, `how` is a reference to what shows it (a test id or a command and its result, or a path and line), one line and no reasoning; for a claim not shown it is one sentence on what is missing. The README says `findings.json` is the audit record, and that reports for people show the counts and the claims not shown. The keys and the form of a title and a point do not change; a file without `how` still parses and counts alike.
