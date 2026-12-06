@@ -1,5 +1,9 @@
 # review changelog
 
+## 0.5.0
+
+`review run` gains `--heartbeat FILE`: a JSON file replaced once a minute and at each stage change (stage, last activity, the pod's name and price, the pod's and the model's spend so far, the outcome; never the lease id, an address or a key). New optional config key `inactive_minutes`: a pod whose stage command prints nothing for that long, with no stage change, stops the job ("no activity for N minutes in <stage>") and is released for removal; it must be longer than every `[limits]` value, and an older file without it loads as before. After any stop (inactivity, pod cap, interrupt) the lease is released within a minute even when a command on the pod never returns, before the record is published. The pool request goes in rounds of 60 s (90 s deadline each) until `wait_minutes` is used up; only the pool's own "no pod" reply exits 3 (nothing leased): a request that ends any other way (deadline, interrupt, signal, lost connection) now exits 1 and writes no result, because the pool may already have granted a pod. SIGTERM and SIGHUP end the run like an interrupt; SIGPIPE is ignored (where it exists). Needs a `pod-pool` that knows `remove` for the removal; an older pool ignores it and idles the pod.
+
 ## 0.4.2
 
 The shape `review` appends to the prompt asks for a `how` on every evidence claim again. For a claim that is shown, `how` is a reference to what shows it (a test id or a command and its result, or a path and line), one line and no reasoning; for a claim not shown it is one sentence on what is missing. The README says `findings.json` is the audit record, and that reports for people show the counts and the claims not shown. The keys and the form of a title and a point do not change; a file without `how` still parses and counts alike.
