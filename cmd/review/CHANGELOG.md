@@ -1,5 +1,10 @@
 # review changelog
 
+## 0.4.2
+
+The shape `review` appends to the prompt asks for a `how` on every evidence claim again. For a claim that is shown, `how` is a reference to what shows it (a test id or a command and its result, or a path and line), one line and no reasoning; for a claim not shown it is one sentence on what is missing. The README says `findings.json` is the audit record, and that reports for people show the counts and the claims not shown. The keys and the form of a title and a point do not change; a file without `how` still parses and counts alike.
+The reviewer's push-back `point` now starts with a summary line (a few words naming the claim, standing alone, not softening it), then the claim, `Cost if left:` and `Change:`; reports for people copy that summary. The keys and parsing do not change.
+
 ## 0.4.1
 
 The shape `review` appends to the prompt asks for `how` only on an evidence claim that is not shown (a shown claim is `{claim, shown: true}`), and gives the form of a correctness `title` and a push-back `point`: one claim, evidence as references with their result, nothing about how the reviewer worked. The keys do not change; `findings.json` with or without `how` parses and counts alike, so an older prompt still works.
