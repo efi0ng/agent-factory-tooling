@@ -10,6 +10,7 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/efi0ng/agent-factory-tooling/internal/podssh"
 	"github.com/efi0ng/agent-factory-tooling/internal/review/config"
@@ -33,6 +34,7 @@ type session struct {
 	root  string
 	meter *harness.Meter
 	keys  []string
+	prog  *progress
 
 	record     map[string][]byte // the pod's record, as it came
 	notRun     string
@@ -114,7 +116,7 @@ func (s *session) failed(what string, seconds, rc int, out string) string {
 
 // exec runs one command, keeping what it prints; a lost connection is a reason to stop.
 func (s *session) exec(ctx context.Context, command string, stdin []byte, out io.Writer) (rc int, lost string) {
-	rc, err := s.pod.Exec(ctx, command, stdin, out)
+	rc, err := s.pod.Exec(ctx, command, stdin, touchWriter{out, s.prog})
 	if err != nil {
 		return 0, fmt.Sprintf("the pod could not be used (%v)", err)
 	}
@@ -180,11 +182,13 @@ func (s *session) stages(ctx context.Context) string {
 	if _, _, why := s.run(ctx, "clone and setup", cfg.Limits.SetupS, "mkdir -p "+podssh.Quote(s.dir("out"))+"; "+limited(cfg.Limits.SetupS, clone)+" 2>&1 | tee "+podssh.Quote(s.out(setupOut))); why != "" {
 		return why
 	}
+	s.prog.enter(stageInstall)
 	s.say("review: installing the harness")
 	install := "(" + cfg.Commands.Install + ") && (" + cfg.Commands.Check + ")"
 	if _, _, why := s.run(ctx, "harness install", cfg.Limits.InstallS, "cd "+podssh.Quote(s.repo())+"; "+limited(cfg.Limits.InstallS, install)+" 2>&1 | tee "+podssh.Quote(s.out(result.InstallOut))); why != "" {
 		return why
 	}
+	s.prog.enter(stageModel)
 	s.say("review: the harness reads the branch")
 	if why := s.pass(ctx, "writer", cfg.Limits.HarnessS, s.out("writer-input.md"), result.HarnessOut, "mkdir -p "+quoteAll(catchDirs(cfg))); why != "" {
 		return why
@@ -192,6 +196,7 @@ func (s *session) stages(ctx context.Context) string {
 	s.harnessOut = s.last
 	s.harnessRC = s.lastRC
 	_, _, _ = s.runWork(ctx, "report", 60, "cd "+podssh.Quote(s.repo())+"; ("+cfg.Commands.Report+") 2>&1 | tee "+podssh.Quote(s.out(result.ReportFile)))
+	s.prog.enter(stageTests)
 	s.say("review: running the catching tests")
 	entries := cfg.Entries()
 	for i, e := range entries {
@@ -216,6 +221,7 @@ func (s *session) stages(ctx context.Context) string {
 // differ after it, its verdicts are dropped.
 func (s *session) triage(ctx context.Context, failing []string) string {
 	cfg := s.j.Config
+	s.prog.enter(stageTriage)
 	input := triageInput(s.j.TriagePrompt, s.j.Prompt, failing, testrun.ReadAll(s.tests), s.out(result.VerdictsFile))
 	if why := s.handOver(ctx, s.out("triage-input.md"), []byte(input)); why != "" {
 		return why
@@ -264,12 +270,19 @@ func (s *session) pass(ctx context.Context, name string, seconds int, input, out
 			killers.Add(1)
 			go func() {
 				defer killers.Done()
-				s.exec(context.WithoutCancel(ctx), s.workShell(killCommand(pid)), nil, io.Discard)
+				kctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+				defer cancel()
+				s.exec(kctx, s.workShell(killCommand(pid)), nil, io.Discard)
 			}()
 		}
 	}}
 	rc, lost := s.exec(ctx, s.workShell(script), []byte(nil), lines)
-	killers.Wait()
+	killed := make(chan struct{})
+	go func() { killers.Wait(); close(killed) }()
+	select {
+	case <-killed:
+	case <-ctx.Done(): // a stopped job does not wait for a kill command that may never return: the lease is released first
+	}
 	s.last, s.lastRC = lines.String(), rc
 	if s.meter.State().Cut == name {
 		s.lastRC = 0 // what the pass had done stays

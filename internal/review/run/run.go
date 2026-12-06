@@ -64,6 +64,8 @@ type Deps struct {
 	Publisher Publisher
 	Clock     Clock
 	Say       func(string) // progress, for the person watching
+
+	RoundDeadline time.Duration // how long a pool request round may take; zero is 90 s
 }
 
 // Job is one review.
@@ -73,15 +75,17 @@ type Job struct {
 	Prompt, TriagePrompt string // the files' text
 	ModelKey, DeployKey  string
 	ResultPath           string
-	Trial                bool // marks the record, so the rates leave it out
+	HeartbeatPath        string // optional: a JSON file replaced once a minute and at each stage change
+	Trial                bool   // marks the record, so the rates leave it out
 }
 
 var headRe = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 
 // stopped is why the job was ended from outside its own steps.
 type stopped struct {
-	reason string
-	podCap bool
+	reason   string
+	podCap   bool
+	inactive bool // the pod is then released for removal
 }
 
 func (s stopped) Error() string { return s.reason }
@@ -97,15 +101,28 @@ func Run(ctx context.Context, d Deps, j Job) int {
 	}
 	cfg := j.Config
 	runID := d.Clock.Now().UTC().Format("20060102-150405") + "-review-" + j.Plan + "-" + j.Head[:7]
-	reply, err := d.Pool.Request(ctx, pool.RequestIn{V: pool.ProtocolVersion, Plan: j.Plan, Branch: j.Branch, Run: runID, WaitS: int(cfg.Wait().Seconds())})
-	if err == nil && (!reply.OK || reply.Pod == nil || reply.Lease == "") {
-		err = errors.New(orElse(reply.Error, "no pod was granted"))
+	meter := &harness.Meter{Cap: cfg.ModelCapUSD}
+	prog := newProgress(j.HeartbeatPath, d, say, j, runID, func() float64 { return meter.State().Spent })
+	prog.enter(stageWaiting)
+	stopBeat, beatDone := make(chan struct{}), make(chan struct{})
+	go func() { defer close(beatDone); prog.beat(stopBeat) }()
+	endBeat := func(outcome string) {
+		close(stopBeat)
+		<-beatDone
+		prog.end(outcome)
 	}
-	if err != nil {
-		say("review: no pod: " + err.Error())
-		return ExitRefused
+	reply, code := requestPod(ctx, d, j, runID, say)
+	if code != 0 {
+		outcome := "not_run"
+		if code == ExitRefused {
+			outcome = "refused"
+		}
+		endBeat(outcome)
+		return code
 	}
 	granted := d.Clock.Now()
+	prog.leased(reply.Pod.Name, reply.PricePerH)
+	prog.enter(stageSetup)
 	say(fmt.Sprintf("review %s on %s (%s), pod %s at $%.2f an hour", runID, j.Branch, j.Head[:7], reply.Pod.Name, reply.PricePerH))
 
 	jobCtx, stop := context.WithCancelCause(ctx)
@@ -113,8 +130,12 @@ func Run(ctx context.Context, d Deps, j Job) int {
 	wg.Add(2)
 	go func() { defer wg.Done(); keepLease(jobCtx, stop, d, cfg, reply) }()
 	go func() { defer wg.Done(); capPod(jobCtx, stop, d, cfg, reply.PricePerH) }()
+	if cfg.Inactive() > 0 {
+		wg.Add(1)
+		go func() { defer wg.Done(); watchInactive(jobCtx, stop, d, cfg.Inactive(), prog) }()
+	}
 	s := &session{d: d, j: j, say: say, pod: d.Dial(*reply.Pod), runID: runID, root: cfg.WorkDir + "/" + runID,
-		meter: &harness.Meter{Cap: cfg.ModelCapUSD}, keys: keys}
+		meter: meter, keys: keys, prog: prog}
 	s.work(jobCtx)
 	cause := context.Cause(jobCtx)
 	stop(nil)
@@ -127,9 +148,10 @@ func Run(ctx context.Context, d Deps, j Job) int {
 	} else if ctx.Err() != nil && facts.NotRun == "" {
 		facts.NotRun = "the review was interrupted"
 	}
+	prog.enter(stageReleasing)
 	relCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
-	rel, err := d.Pool.Release(relCtx, pool.LeaseIn{V: pool.ProtocolVersion, Lease: reply.Lease})
+	rel, err := d.Pool.Release(relCtx, pool.LeaseIn{V: pool.ProtocolVersion, Lease: reply.Lease, Remove: st.inactive})
 	if err == nil && !rel.OK {
 		err = errors.New(rel.Error)
 	}
@@ -144,7 +166,13 @@ func Run(ctx context.Context, d Deps, j Job) int {
 	}
 	res := result.Of(facts)
 	res.Published, res.PublishNote = s.publish(ctx, res)
-	return write(j, res, say)
+	code = write(j, res, say)
+	outcome := "not_run"
+	if res.Ran {
+		outcome = "ran"
+	}
+	endBeat(outcome)
+	return code
 }
 
 func refusal(j Job) string {
@@ -185,6 +213,23 @@ func keepLease(ctx context.Context, stop context.CancelCauseFunc, d Deps, cfg co
 			}
 			stop(stopped{reason: "the lease could not be renewed (" + err.Error() + ")"})
 			return
+		}
+	}
+}
+
+// watchInactive ends the job when the pod's command has printed nothing, and no stage has begun, for the window.
+func watchInactive(ctx context.Context, stop context.CancelCauseFunc, d Deps, window time.Duration, prog *progress) {
+	for {
+		stage, last := prog.last()
+		wait := window - d.Clock.Now().Sub(last)
+		if wait <= 0 {
+			stop(stopped{reason: fmt.Sprintf("no activity for %d minutes in %s", int(window.Minutes()), stage), inactive: true})
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-d.Clock.After(wait):
 		}
 	}
 }

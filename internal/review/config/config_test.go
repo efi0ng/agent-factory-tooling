@@ -98,3 +98,30 @@ format = "gotest"
 		}
 	}
 }
+
+// Claim: inactive_minutes is optional (an older file loads, with no inactivity stop) and must be longer than every
+// stage's own limit, so a silent stage always ends by its own limit first.
+func TestTheInactivityWindowMustBeLongerThanEveryStageLimit(t *testing.T) {
+	older, err := load(t, `catch_dir = "c"`, `test = "t"`)
+	if err != nil || older.Inactive() != 0 {
+		t.Fatalf("a file without inactive_minutes: %v, window %v", err, older.Inactive())
+	}
+	c, err := load(t, "catch_dir = \"c\"\ninactive_minutes = 1", `test = "t"`) // every limit is 1 s
+	if err != nil || c.Inactive().Minutes() != 1 {
+		t.Fatalf("a window past every limit: %v", err)
+	}
+	for _, field := range []*int{&c.Limits.SetupS, &c.Limits.InstallS, &c.Limits.HarnessS, &c.Limits.TestS, &c.Limits.TriageS} {
+		saved := *field
+		for seconds, ok := range map[int]bool{59: true, 60: false, 61: false} {
+			*field = seconds
+			if err := c.Validate(); (err == nil) != ok {
+				t.Errorf("a limit of %d s against a 60 s window: %v", seconds, err)
+			}
+		}
+		*field = saved
+	}
+	c.InactiveMinutes = -1
+	if err := c.Validate(); err == nil {
+		t.Error("a negative window was accepted")
+	}
+}
