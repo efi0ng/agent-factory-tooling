@@ -141,10 +141,21 @@ never an undercount; and `model_usd`, the harness's own estimate); `model_spend`
 ### findings.json
 
 ```json
-{"evidence": [{"claim": "...", "shown": true, "how": "..."}],
- "correctness": [{"id": "c1", "title": "...", "test": "<test id as the runner names it>", "evidence": "..."}],
- "push_back": [{"point": "...", "evidence": "..."}]}
+{"evidence": [{"claim": "the branch rejects an empty name", "shown": true},
+              {"claim": "a retry keeps the order", "shown": false, "how": "no test runs two retries"}],
+ "correctness": [{"id": "c1", "title": "Save drops the last row when the list has one item", "test": "<test id as the runner names it>",
+                  "evidence": "store.go:88 loops to len-1
+go test ./store -run TestSaveOne: fails"}],
+ "push_back": [{"point": "A lock covers the whole request.
+Cost if left: slow requests queue behind it.
+Change: lock only the write.",
+                "evidence": "server.go:41 Lock before parse"}]}
 ```
+
+A claim that is shown has no `how`; only one that is not shown says why. `title` and `point` are one claim; a `point`
+adds `Cost if left:` and `Change:` lines. `evidence` is references with their result (path and line, command and
+result), never a retelling of how the reviewer worked. A parser may rely on the keys and on a line a prompt asks to
+lead `title` or `point`; the keys do not change.
 
 The tool appends to the prompt where to write it. Prompt templates to start from are in [prompts.md](prompts.md).
 
