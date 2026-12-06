@@ -141,19 +141,19 @@ never an undercount; and `model_usd`, the harness's own estimate); `model_spend`
 ### findings.json
 
 ```json
-{"evidence": [{"claim": "the branch rejects an empty name", "shown": true},
+{"evidence": [{"claim": "the branch rejects an empty name", "shown": true, "how": "go test ./name -run TestEmpty: pass"},
               {"claim": "a retry keeps the order", "shown": false, "how": "no test runs two retries"}],
  "correctness": [{"id": "c1", "title": "Save drops the last row when the list has one item", "test": "<test id as the runner names it>",
                   "evidence": "store.go:88 loops to len-1
 go test ./store -run TestSaveOne: fails"}],
- "push_back": [{"point": "A lock covers the whole request.
+ "push_back": [{"point": "Lock held across the whole request
+A lock covers the whole request.
 Cost if left: slow requests queue behind it.
 Change: lock only the write.",
                 "evidence": "server.go:41 Lock before parse"}]}
 ```
 
-A claim that is shown has no `how`; only one that is not shown says why. `title` and `point` are one claim; a `point`
-adds `Cost if left:` and `Change:` lines. `evidence` is references with their result (path and line, command and
+Every claim has a `how`: for a shown claim what shows it (test id or command and its result, or path and line; one line, no reasoning), for one not shown what is missing. `findings.json` is the audit record, stored with the run's record; a report for people shows the counts and the claims not shown, not the `how` of a shown one. A file without `how` still parses and counts alike. `title` is one claim; a `point` is four lines: a summary (a label of a few words that names the claim, stands alone and does not soften it), the claim, `Cost if left:` and `Change:`. A report for people may show only a point's summary line and the answer to it; an agent reads the whole point. `evidence` is references with their result (path and line, command and
 result), never a retelling of how the reviewer worked. A parser may rely on the keys and on a line a prompt asks to
 lead `title` or `point`; the keys do not change.
 
