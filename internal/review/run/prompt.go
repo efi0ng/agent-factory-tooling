@@ -26,7 +26,7 @@ func writerFooter(findingsPath string, entries []config.Test) string {
 		}
 		where = b.String()
 	}
-	return fmt.Sprintf("\n\n## Where to write\n\nWrite your findings as JSON to %s, shaped like this:\n\n```json\n%s\n```\n\n%s", findingsPath, findings.Schema, where)
+	return fmt.Sprintf("\n\n## Where to write\n\nWrite your findings as JSON to %s, shaped like this:\n\n```json\n%s\n```\n\n%s\n\n%s", findingsPath, findings.Schema, findings.Form, where)
 }
 
 // triageInput is the second pass's whole input: its prompt, the claims the tests were aimed at (the writer's prompt),

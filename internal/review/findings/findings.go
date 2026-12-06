@@ -10,10 +10,18 @@ import (
 	"github.com/efi0ng/agent-factory-tooling/internal/review/triage"
 )
 
-// Schema is told to the harness with the path to write; the README documents it.
-const Schema = `{"evidence": [{"claim": "...", "shown": true, "how": "..."}],
+// Schema is told to the harness with the path to write; the README documents it. A shown claim has no "how".
+const Schema = `{"evidence": [{"claim": "...", "shown": true}, {"claim": "...", "shown": false, "how": "why it is not shown"}],
  "correctness": [{"id": "c1", "title": "...", "test": "<the catching test's id as the test runner names it>", "evidence": "..."}],
  "push_back": [{"point": "...", "evidence": "..."}]}`
+
+// Form is told to the harness after the schema: what each text holds and what it leaves out. The keys do not change.
+const Form = `Keep each text short and as data:
+- evidence: a claim the branch's own tests or runs show is {"claim": "...", "shown": true}, with no "how". Only a claim that is not shown has a "how": one sentence on what is missing.
+- correctness: "title" is the defect as one claim in one sentence. "evidence" is references with their result in a few words, one a line (path and line, command and result), never a retelling or your reasoning.
+- push_back: "point" is three lines: the claim in one sentence; "Cost if left:" one sentence; "Change:" one sentence. "evidence" is references with their result as above.
+- A line the prompt asks to lead a title or a point comes first, before the claim.
+- Say nothing of how you worked.`
 
 // File is findings.json.
 type File struct {
@@ -26,7 +34,7 @@ type File struct {
 type Evidence struct {
 	Claim string `json:"claim"`
 	Shown bool   `json:"shown"`
-	How   string `json:"how"`
+	How   string `json:"how,omitempty"` // only a claim that is not shown says why
 }
 
 // Correctness is a suspected defect and the catching test that would show it.
