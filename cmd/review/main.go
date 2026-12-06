@@ -1,7 +1,7 @@
 // review runs a code review of a branch on a leased pod and keeps its record. See README.md for the config and the
 // result.
 //
-//	review run --config F --plan P --branch B --head SHA --prompt FILE --triage-prompt FILE --result FILE [--trial]
+//	review run --config F --plan P --branch B --head SHA --prompt FILE --triage-prompt FILE --result FILE [--heartbeat FILE] [--trial]
 //	review needed --base REF --exclude GLOBS --min-lines N [--repo DIR]
 //	review rate --records DIR
 package main
@@ -17,7 +17,7 @@ import (
 	"github.com/efi0ng/agent-factory-tooling/internal/review/run"
 )
 
-const usage = `usage: review run --config F --plan P --branch B --head SHA --prompt FILE --triage-prompt FILE --result FILE [--trial]
+const usage = `usage: review run --config F --plan P --branch B --head SHA --prompt FILE --triage-prompt FILE --result FILE [--heartbeat FILE] [--trial]
        review needed --base REF --exclude GLOBS --min-lines N [--repo DIR]
        review rate --records DIR
        review --version`

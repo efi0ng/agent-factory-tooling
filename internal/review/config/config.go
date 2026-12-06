@@ -34,6 +34,10 @@ type Config struct {
 	Git          Git      `toml:"git"`
 	Commands     Commands `toml:"commands"`
 	Limits       Limits   `toml:"limits"`
+
+	// InactiveMinutes is optional: with a pod leased, that long without a byte of output from the stage's command and
+	// without a stage change stops the job. It must be longer than every limit; without it there is no inactivity stop.
+	InactiveMinutes int `toml:"inactive_minutes"`
 }
 
 // Test formats: how an entry's output is read.
@@ -129,6 +133,9 @@ func (c Config) Validate() error {
 			return fmt.Errorf("%s is needed and must be above 0", name)
 		}
 	}
+	if err := c.validateInactive(); err != nil {
+		return err
+	}
 	if c.ModelCapUSD <= 0 || c.PodCapUSD <= 0 {
 		return errors.New("model_cap_usd and pod_cap_usd are needed and must be above 0")
 	}
@@ -145,6 +152,22 @@ func (c Config) Validate() error {
 		return errors.New("work_dir is an absolute path on the pod")
 	}
 	return c.validateTests()
+}
+
+// validateInactive holds the inactivity window to be longer than every stage's own limit, so a silent stage always ends
+// by its own limit first.
+func (c Config) validateInactive() error {
+	if c.InactiveMinutes < 0 {
+		return errors.New("inactive_minutes must be above 0 when given")
+	}
+	l := c.Limits
+	for name, seconds := range map[string]int{"setup_seconds": l.SetupS, "install_seconds": l.InstallS, "harness_seconds": l.HarnessS,
+		"test_seconds": l.TestS, "triage_seconds": l.TriageS} {
+		if c.InactiveMinutes > 0 && c.Inactive() <= time.Duration(seconds)*time.Second {
+			return fmt.Errorf("inactive_minutes (%d) must be longer than limits.%s (%d)", c.InactiveMinutes, name, seconds)
+		}
+	}
+	return nil
 }
 
 // validateTests holds the entries to their rules: either [[tests]] or the one entry catch_dir and commands.test give,
@@ -203,6 +226,9 @@ func (c Config) RecordPath(runID string) string {
 
 func (c Config) Wait() time.Duration  { return time.Duration(c.WaitMinutes) * time.Minute }
 func (c Config) Renew() time.Duration { return time.Duration(c.RenewMinutes) * time.Minute }
+
+// Inactive is the inactivity window; zero means none.
+func (c Config) Inactive() time.Duration { return time.Duration(c.InactiveMinutes) * time.Minute }
 
 // SafeName is whether a plan or branch can be part of a path and a shell word on the pod.
 func SafeName(s string) bool { return nameRe.MatchString(s) }

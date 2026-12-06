@@ -11,8 +11,15 @@ The pod comes from [`pod-pool`](../pod-pool): `review` requests a lease, renews 
 over SSH with the host key the grant gives, and releases it on every path. Nothing is rented before a request is
 granted and nothing is written when none is.
 
+The request goes in rounds: each asks the pool to wait 60 s and has its own 90 s deadline (the broker refuses a reply
+later than its export's 2-minute window), and after a "no pod" reply the tool asks again until `wait_minutes` is used up.
+The pool keeps renting a pod it started and grants it to a later round, so no second pod is rented. Only the pool's own
+"no pod" after the whole wait is exit 3. A request that ends any other way (a round's deadline, an interrupt, a signal, a
+lost broker connection) exits 1 and writes no result: the pool may already have granted a pod, so the caller must not
+read it as "nothing was paid".
+
 ```
-review run --config F --plan P --branch B --head SHA --prompt FILE --triage-prompt FILE --result FILE [--trial]
+review run --config F --plan P --branch B --head SHA --prompt FILE --triage-prompt FILE --result FILE [--heartbeat FILE] [--trial]
 review needed --base REF --exclude GLOBS --min-lines N [--repo DIR]
 review rate --records DIR
 ```
@@ -66,12 +73,27 @@ and no `[[tests]]` is one `pytest` entry, as before; giving both forms is an err
 The harness's output is read as a JSON event stream in which `message_end` events of the assistant carry
 `usage.{input,output,cacheRead,cacheWrite,cost.total}`; that is how the model's spend is counted.
 
-Stops: a pass that takes the model's spend past `model_cap_usd` (both passes together) has its process group stopped and
+Heartbeat: with `--heartbeat FILE` the tool replaces that JSON file (a temporary name in its folder, renamed, a few tries
+on Windows) once a minute and at each stage change, from the first request to the end: `time`, `run`, `plan`, `head`,
+`stage` (`waiting`, `setup`, `install`, `model`, `tests`, `triage`, `releasing`, `ended`), `stage_since`, `last_activity`
+(the last output of the stage's pod command, or the stage's start), `pod` (`name`, `price_per_hour`), `pod_usd_so_far`
+(price times the time held), `model_usd_so_far` (the meter) and, once it ends, `outcome` (`ran`, `not_run`, `refused`).
+It never holds the lease id, a pod address or a key. A write that fails is said once and never stops the run. Without
+the flag no file is written.
+
+Stops: with `inactive_minutes` (optional; without it there is no inactivity stop) set, a pod that has printed no byte of
+output for that long, with no stage change, stops the job with "no activity for N minutes in <stage>", and its pod is
+released with removal (the pool removes it instead of keeping it idle). The window must be longer than every limit, so a
+silent stage ends by its own limit first. After any stop (inactivity, pod cap, interrupt) the lease is released within a
+minute whether or not the stuck command returns, and then the result is written with its cost. SIGTERM (a closed console
+on Windows) and SIGHUP (a closed terminal on Linux and Mac) are handled like an interrupt, the release going out before the
+record is published; SIGPIPE is ignored, so a line said after the caller died does not end the run. A pass that takes the model's spend past `model_cap_usd` (both passes together) has its process group stopped and
 what it had done stays; the job is stopped when the lease's own pod cost reaches `pod_cap_usd` at the pod's real price,
 or when a renewal is refused. The result says so.
 
 Exit status: 0 the review ran (findings and red tests included), 1 a pod was leased and it did not run (the result file
-says why), 2 usage, 3 refused (nothing leased).
+says why), or a request ended without the pool's answer (no result: a pod may have been granted), 2 usage, 3 refused (the
+pool said there is no pod, nothing leased).
 
 ```toml
 model = "model-id"                 # told to the commands as $REVIEW_MODEL
@@ -80,6 +102,7 @@ model_key_env = "MODEL_API_KEY"
 deploy_key_env = "REPO_DEPLOY_KEY"   # holds the key's text
 wait_minutes = 20
 renew_minutes = 5
+inactive_minutes = 20              # optional: no output for this long stops the job; longer than every limit below
 model_cap_usd = 2.00
 pod_cap_usd = 0.50
 work_dir = "/work/review"

@@ -77,26 +77,43 @@ func (c *clock) Advance(d time.Duration) {
 
 // fakePool grants one pod at podPrice, counts renewals and releases and reports the lease's cost by the fake clock.
 type fakePool struct {
-	mu         sync.Mutex
-	clock      *clock
-	requests   []pool.RequestIn
-	renews     int
-	releases   int
-	grantedAt  time.Time
-	refuse     bool // refuse renewals
-	noPod      bool
-	down       bool // the pool does not answer
-	releaseErr error
+	mu          sync.Mutex
+	clock       *clock
+	requests    []pool.RequestIn
+	renews      int
+	releases    int
+	grantedAt   time.Time
+	refuse      bool // refuse renewals
+	noPod       bool
+	down        bool // the pool does not answer
+	releaseErr  error
+	noPodRounds int         // the first this many requests get "no pod"
+	deadlines   []bool      // whether each request came with a deadline
+	hang        bool        // Request waits for its context to end
+	onRequest   func(n int) // called with the request's number, before it is answered
+	removed     bool        // the last release asked for the pod's removal
 }
 
-func (p *fakePool) Request(_ context.Context, in pool.RequestIn) (pool.Reply, error) {
+func (p *fakePool) Request(ctx context.Context, in pool.RequestIn) (pool.Reply, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.requests = append(p.requests, in)
+	_, hasDeadline := ctx.Deadline()
+	p.deadlines = append(p.deadlines, hasDeadline)
+	if p.onRequest != nil {
+		p.onRequest(len(p.requests))
+	}
+	if p.hang {
+		p.mu.Unlock()
+		<-ctx.Done()
+		p.mu.Lock()
+		return pool.Reply{}, ctx.Err()
+	}
 	if p.down {
 		return pool.Reply{}, errors.New("the pool did not answer")
 	}
-	if p.noPod {
+	if p.noPod || len(p.requests) <= p.noPodRounds {
+		p.clock.Advance(time.Duration(in.WaitS) * time.Second) // the pool answers "no pod" after the wait it was given
 		return pool.Reply{V: 1, NoPod: true, Error: "no pod"}, nil
 	}
 	p.grantedAt = p.clock.Now()
@@ -122,14 +139,21 @@ func (p *fakePool) Renew(_ context.Context, in pool.LeaseIn) (pool.Reply, error)
 	return pool.Reply{V: 1, OK: true, Cost: p.cost()}, nil
 }
 
-func (p *fakePool) Release(_ context.Context, _ pool.LeaseIn) (pool.Reply, error) {
+func (p *fakePool) Release(_ context.Context, in pool.LeaseIn) (pool.Reply, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.releases++
+	p.removed = in.Remove
 	if p.releaseErr != nil {
 		return pool.Reply{}, p.releaseErr
 	}
 	return pool.Reply{V: 1, OK: true, Cost: p.cost()}, nil
+}
+
+func (p *fakePool) Releases() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.releases
 }
 
 func (p *fakePool) Renews() int {
@@ -247,11 +271,15 @@ func tarOf(files map[string][]byte) []byte {
 
 type publisher struct {
 	mu      sync.Mutex
+	before  func() // called first in every publish
 	folders []string
 	files   []map[string][]byte
 }
 
 func (p *publisher) Publish(_ context.Context, folder string, files map[string][]byte, _ string) error {
+	if p.before != nil {
+		p.before()
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.folders = append(p.folders, folder)

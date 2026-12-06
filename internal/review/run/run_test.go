@@ -214,10 +214,15 @@ func TestAHeadWithAResultIsRefusedBeforeALeaseIsRequested(t *testing.T) {
 	if code := run.Run(context.Background(), r.deps(), r.job); code != run.ExitRefused || len(r.pool.requests) != 0 {
 		t.Fatalf("exit %d, %d requests", code, len(r.pool.requests))
 	}
-	for _, down := range []bool{true, false} { // the pool is unreachable, or grants no pod: nothing leased, nothing written
+	// the pool says there is no pod (refused), or does not answer (not run: it may have granted one): nothing written
+	for _, down := range []bool{true, false} {
 		r := newRig(t)
 		r.pool.down, r.pool.noPod = down, !down
-		if code := run.Run(context.Background(), r.deps(), r.job); code != run.ExitRefused || r.pool.releases != 0 {
+		want := run.ExitRefused
+		if down {
+			want = run.ExitNotRun
+		}
+		if code := run.Run(context.Background(), r.deps(), r.job); code != want || r.pool.releases != 0 {
 			t.Fatalf("down %v: exit %d, %d releases", down, code, r.pool.releases)
 		}
 		if _, err := os.Stat(r.job.ResultPath); err == nil {
