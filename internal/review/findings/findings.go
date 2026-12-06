@@ -19,8 +19,8 @@ const Schema = `{"evidence": [{"claim": "...", "shown": true, "how": "what shows
 const Form = `Keep each text short and as data:
 - evidence: every claim has a "how". For a claim the branch's own tests or runs show ("shown": true), "how" names what shows it, as data on one line: the test id or the command and its result, or the path and line; no sentence of reasoning, no account of how you worked. For a claim not shown, "how" is one sentence on what is missing.
 - correctness: "title" is the defect as one claim in one sentence. "evidence" is references with their result in a few words, one a line (path and line, command and result), never a retelling or your reasoning.
-- push_back: "point" is three lines: the claim in one sentence; "Cost if left:" one sentence; "Change:" one sentence. "evidence" is references with their result as above.
-- A line the prompt asks to lead a title or a point comes first, before the claim.
+- push_back: "point" is four lines: first a summary, a label of a few words that names what is claimed, like a heading (a phrase, usually no verb); it must stand alone for a reader who sees nothing else and must not soften the claim; then the claim in one sentence; "Cost if left:" one sentence; "Change:" one sentence. "evidence" is references with their result as above.
+- A line the prompt asks to lead a title or a point comes first, before the summary.
 - Say nothing of how you worked.`
 
 // File is findings.json.
