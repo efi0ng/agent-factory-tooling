@@ -58,7 +58,9 @@ func (p *Pool) Mine(in LeaseIn) Reply {
 	return p.leaseReply(hash, l)
 }
 
-// Release ends a lease: its pod is idle and goes to the next request. Releasing an ended lease only reads it.
+// Release ends a lease: its pod is idle and goes to the next request, or with in.Remove is removed through its provider
+// (it is marked removing before the next request is dispatched, so none is granted it). Releasing an ended lease only
+// reads it.
 func (p *Pool) Release(ctx context.Context, in LeaseIn) Reply {
 	if msg := versionError(in.V); msg != "" {
 		return refuse("%s", msg)
@@ -73,6 +75,7 @@ func (p *Pool) Release(ctx context.Context, in LeaseIn) Reply {
 	var pd *pod
 	if wasHeld {
 		pd = p.pods[l.Pod]
+		pd.removing = pd.removing || in.Remove
 		p.endLeaseLocked(hash, p.now())
 		p.dispatchLocked()
 	}
@@ -80,6 +83,10 @@ func (p *Pool) Release(ctx context.Context, in LeaseIn) Reply {
 	p.mu.Unlock()
 	if wasHeld {
 		p.unmark(ctx, pd)
+		if in.Remove {
+			p.log.Info("removing a pod its holder released for removal", "pod", pd.Name)
+			p.removePod(ctx, pd.Name)
+		}
 	}
 	return r
 }

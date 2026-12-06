@@ -37,9 +37,13 @@ type RequestIn struct {
 }
 
 // LeaseIn is `pods.renew`, `pods.mine` and `pods.release`: the lease id the grant returned is the only credential.
+// Remove, on `pods.release` only, asks for the pod to be removed through its provider instead of going idle (a holder
+// that cannot trust its pod); it leaves the pool before any waiting request can be granted it. The field is optional,
+// so the protocol version stays: a pool that predates it ignores it and idles the pod.
 type LeaseIn struct {
-	V     int    `json:"v"`
-	Lease string `json:"lease"`
+	V      int    `json:"v"`
+	Lease  string `json:"lease"`
+	Remove bool   `json:"remove,omitempty"`
 }
 
 // ListIn is `pods.list`.
