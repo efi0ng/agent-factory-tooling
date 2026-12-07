@@ -77,5 +77,5 @@ func refusal(names []string) string {
 		listed[i] = "docs/map/" + name
 	}
 	return fmt.Sprintf("the branch changes files under the paths of %s without changing the card. Check each card against the "+
-		"code: fix what disagrees, or, when it still holds, set its `verified:` line to the commit you checked.", strings.Join(listed, ", "))
+		"code: fix what disagrees, or, when it still holds, add a line `Card-checked: docs/map/<card>.md` to a commit message on the branch.", strings.Join(listed, ", "))
 }

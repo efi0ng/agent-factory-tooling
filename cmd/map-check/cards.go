@@ -23,7 +23,6 @@ const retiredSection = "Standing decisions"
 var (
 	frontRe    = regexp.MustCompile(`(?s)\A---\r?\n(.*?)\r?\n---\r?\n`)
 	linkRe     = regexp.MustCompile(`\]\(([^)\s]+)\)`)
-	verifiedRe = regexp.MustCompile(`(?m)^verified:\s*(\S+)`)
 	pathsRe    = regexp.MustCompile(`(?m)^paths:[ \t]*\n((?:[ \t]+-[^\n]*(?:\n|$))*)`)
 	pathItemRe = regexp.MustCompile(`(?m)^[ \t]+-\s+(\S.*?)\s*$`)
 	headingRe  = regexp.MustCompile(`(?m)^## (.+?)\s*$`)
@@ -37,7 +36,7 @@ type Card struct {
 	Text           string   `json:"text"`
 	HasFrontMatter bool     `json:"has_front_matter"`
 	Paths          []string `json:"paths"`
-	Verified       string   `json:"verified"` // "" when missing
+	Reviewed       *Review  `json:"reviewed"` // newest Card-reviewed commit, nil when never reviewed
 	Sections       []string `json:"sections"` // the "## " headings, in order
 
 	empty []string // the sections with nothing in them
@@ -56,15 +55,6 @@ func (c Card) Links() []string {
 		}
 	}
 	return links
-}
-
-// VerifiedCount is how many `verified:` lines the front matter has (one is allowed).
-func (c Card) VerifiedCount() int {
-	front := frontRe.FindStringSubmatch(c.Text)
-	if front == nil {
-		return 0
-	}
-	return len(verifiedRe.FindAllString(front[1], -1))
 }
 
 // ConflictMarkers are the lines an unresolved merge leaves: a `<<<<<<<`, `>>>>>>>` or `|||||||` line, and a
@@ -102,9 +92,6 @@ func parseCard(name, text string) Card {
 		block, body = text[front[2]:front[3]], text[front[1]:]
 	}
 	card := Card{Name: name, Text: text, HasFrontMatter: front != nil, Paths: []string{}}
-	if m := verifiedRe.FindStringSubmatch(block); m != nil {
-		card.Verified = m[1]
-	}
 	if m := pathsRe.FindStringSubmatch(block + "\n"); m != nil {
 		card.Paths = findAll(pathItemRe, m[1])
 	}

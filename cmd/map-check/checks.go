@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -34,59 +33,6 @@ func equal(a, b []string) bool {
 	return true
 }
 
-const (
-	notACommit    = "is not a commit"
-	notOnBranch   = "is not on this branch (not an ancestor of HEAD)"
-	gitRunFailure = "cannot run git: %w"
-)
-
-// unacceptableCommits maps each hash that cannot be a card's verified commit to why: git does not know it as a
-// commit, or it is not HEAD or an ancestor of it (e.g. amended or rebased away). Two git calls for all hashes:
-// cat-file resolves them to full ids, rev-list HEAD lists the ids on this branch.
-func unacceptableCommits(root string, hashes []string) (map[string]string, error) {
-	bad := map[string]string{}
-	if len(hashes) == 0 {
-		return bad, nil
-	}
-	var input strings.Builder
-	for _, hash := range hashes {
-		fmt.Fprintf(&input, "%s^{commit}\n", hash)
-	}
-	cmd := exec.Command("git", "-C", root, "cat-file", "--batch-check")
-	cmd.Stdin = strings.NewReader(input.String())
-	out, err := cmd.Output()
-	if _, isExit := err.(*exec.ExitError); err != nil && !isExit {
-		return nil, fmt.Errorf(gitRunFailure, err)
-	}
-	lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
-	ids := map[string]string{}
-	for i, hash := range hashes {
-		if i >= len(lines) || !strings.Contains(lines[i], " commit ") {
-			bad[hash] = notACommit
-			continue
-		}
-		ids[hash] = strings.Fields(lines[i])[0]
-	}
-	if len(ids) == 0 {
-		return bad, nil
-	}
-	// A failing rev-list (no HEAD yet) leaves the set empty: nothing is on the branch.
-	history, err := exec.Command("git", "-C", root, "rev-list", "HEAD").Output()
-	if _, isExit := err.(*exec.ExitError); err != nil && !isExit {
-		return nil, fmt.Errorf(gitRunFailure, err)
-	}
-	onBranch := map[string]bool{}
-	for _, id := range strings.Fields(string(history)) {
-		onBranch[id] = true
-	}
-	for hash, id := range ids {
-		if !onBranch[id] {
-			bad[hash] = notOnBranch
-		}
-	}
-	return bad, nil
-}
-
 // withRetired is want with the retired section before Gotchas when the card has it.
 func withRetired(want, have []string) []string {
 	if !slices.Contains(have, retiredSection) {
@@ -103,8 +49,8 @@ func withRetired(want, have []string) []string {
 }
 
 // cardProblems: index and card shape. Every card indexed, every index link a card, front matter, sections,
-// paths, links, verified.
-func cardProblems(root string, cards []Card, indexed map[string]bool, want []string) ([]string, error) {
+// paths, links.
+func cardProblems(root string, cards []Card, indexed map[string]bool, want []string) []string {
 	folder := filepath.Join(root, mapDir)
 	problems := []string{}
 	linked := make([]string, 0, len(indexed))
@@ -122,11 +68,10 @@ func cardProblems(root string, cards []Card, indexed map[string]bool, want []str
 			problems = append(problems, fmt.Sprintf("%s is not in the index (docs/map/README.md)", card.Name))
 		}
 	}
-	hashes := map[string]bool{}
 	for _, card := range cards {
 		problems = append(problems, card.ConflictMarkers()...)
 		if !card.HasFrontMatter {
-			problems = append(problems, fmt.Sprintf("%s has no front matter (paths, verified)", card.Name))
+			problems = append(problems, fmt.Sprintf("%s has no front matter (paths)", card.Name))
 			continue
 		}
 		if expected := withRetired(want, card.Sections); !equal(card.Sections, expected) {
@@ -148,30 +93,8 @@ func cardProblems(root string, cards []Card, indexed map[string]bool, want []str
 				problems = append(problems, fmt.Sprintf("%s: link %s does not exist", card.Name, link))
 			}
 		}
-		if card.Verified == "" {
-			problems = append(problems, fmt.Sprintf("%s: verified is missing", card.Name))
-		} else {
-			hashes[card.Verified] = true
-		}
-		if n := card.VerifiedCount(); n > 1 {
-			problems = append(problems, fmt.Sprintf("%s: verified appears %d times (one is allowed)", card.Name, n))
-		}
 	}
-	sorted := make([]string, 0, len(hashes))
-	for hash := range hashes {
-		sorted = append(sorted, hash)
-	}
-	sort.Strings(sorted)
-	bad, err := unacceptableCommits(root, sorted)
-	if err != nil {
-		return nil, err
-	}
-	for _, card := range cards {
-		if why, refused := bad[card.Verified]; card.Verified != "" && refused {
-			problems = append(problems, fmt.Sprintf("%s: verified %s %s", card.Name, card.Verified, why))
-		}
-	}
-	return problems, nil
+	return problems
 }
 
 func mapProblems(root string) ([]string, error) {
@@ -187,6 +110,5 @@ func mapProblems(root string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	found, err := cardProblems(root, cards, indexed, want)
-	return append(configProblems, found...), err
+	return append(configProblems, cardProblems(root, cards, indexed, want)...), nil
 }
