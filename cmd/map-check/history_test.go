@@ -98,7 +98,7 @@ func TestAnEditOrACardCheckedLineNeverMovesACardInTheQueue(t *testing.T) {
 
 func TestACardNamedInANewerReviewMovesToTheBackAndAGoneCardIsIgnored(t *testing.T) {
 	root := queueRepo(t)
-	commitOn(t, root, "10", "audit\n\nCard-reviewed: docs/map/mid.md\nCard-reviewed: docs/map/gone.md")
+	commitOn(t, root, "10", "audit\n\nCard-reviewed: docs/map/mid.md\nCard-reviewed: docs/map/gone.md\nCard-reviewed: docs/map/alpha.md was read")
 	if got, want := queueNames(t, root), []string{"zeta", "alpha", "mid"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("one reviewed: %v", got)
 	}
@@ -130,5 +130,18 @@ func TestQueueCommandListsTheFirstCardsAsTextOrJSONAndCardsJSONCarriesTheReview(
 	_, out, _ = runMain("cards", "--json", "--root", root)
 	if err := json.Unmarshal([]byte(out), &cards); err != nil || cards[2]["name"] != "zeta.md" || cards[2]["reviewed"] == nil {
 		t.Fatalf("cards: %v %q", err, out)
+	}
+}
+
+func TestACardCheckedLineOfSeveralWordsIsProseAndCoversNothing(t *testing.T) {
+	root, _ := soundMap(t)
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-q", "-m", "cards")
+	base := git(t, root, "rev-parse", "HEAD")
+	write(t, root, "tools/alpha.py", "# changed\n")
+	git(t, root, "commit", "-q", "-am", "code\n\nthe branch names it in a\nCard-checked: commit line.\nCard-checked: docs/map/alpha.md is fine")
+	code, out, _ := runMain("coupling", "--root", root, "--base", base)
+	if code != 1 || strings.Contains(out, "names no card") || !strings.Contains(out, "docs/map/alpha.md") {
+		t.Fatalf("prose line: %d %q", code, out)
 	}
 }
