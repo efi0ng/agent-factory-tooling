@@ -23,6 +23,8 @@ const (
 	TriageOut    = "triage.out"
 	ReportFile   = "harness.txt"
 	SpendFile    = "model-spend.json"
+	SessionOut   = "session.out" // `review session`: the pass's output
+	AfterOut     = "after.out"   // `review session`: the after command's output
 )
 
 // Cost is the lease's cost in dollars as the pool reported it at release (the idle time after it is charged later),
@@ -92,6 +94,28 @@ type Result struct {
 	Cost           Cost                   `json:"cost"`
 	ModelSpend     harness.State          `json:"model_spend"`
 	PodCap         PodCap                 `json:"pod_cap"`
+	Session        *Session               `json:"session,omitempty"` // set by `review session`; the review fields above are then empty
+}
+
+// AfterOutputLimit is how much of the after command's output (its tail) the result keeps; the record has all of it.
+const AfterOutputLimit = 20000
+
+// Session is what `review session` adds: the pass and the after command. NotRun says which limit stopped a pass.
+type Session struct {
+	PassExit    int    `json:"pass_exit"`
+	AfterRan    bool   `json:"after_ran"`
+	AfterExit   int    `json:"after_exit"`
+	AfterOutput string `json:"after_output"`
+	AfterNote   string `json:"after_note,omitempty"`
+}
+
+// SessionFacts is what a session found out.
+type SessionFacts struct {
+	PassRC      int
+	AfterRan    bool
+	AfterRC     int
+	AfterOut    string
+	AfterLimitS int // the after command's limit, for the note of a timeout
 }
 
 // Facts is what a run found out. Strings are the record's files' text; NotRun is why the job stopped early, if it did.
@@ -112,6 +136,7 @@ type Facts struct {
 	PodCapStopped                            bool
 	ReleaseError                             string
 	RecordNote                               string
+	Session                                  *SessionFacts // set by `review session`
 }
 
 // Of is the result of a run.
@@ -121,6 +146,9 @@ func Of(f Facts) Result {
 		Confirmed: []findings.Confirmed{}, Unconfirmed: []findings.Unconfirmed{}, FailedTests: []string{},
 		Triage: triage.Of(nil, "", "", 0)}
 	r.Cost.ModelUSD = f.Spend.Spent
+	if f.Session != nil {
+		return sessionOf(r, f)
+	}
 	reports := testrun.ReadAll(f.Tests)
 	passed, failed, failing := testrun.Totals(reports)
 	file, err := findings.Parse(f.Findings)
@@ -183,10 +211,42 @@ func firstLine(s string) string {
 
 // Summary is a run in one line.
 func (r Result) Summary() string {
+	if r.Session != nil {
+		if !r.Ran {
+			return "review: session not run: " + r.NotRun
+		}
+		return fmt.Sprintf("review: session ran; after exit %d; pod $%.2f, model $%.2f", r.Session.AfterExit, r.Cost.PodUSD, r.Cost.ModelUSD)
+	}
 	if !r.Ran {
 		return "review: not run: " + r.NotRun
 	}
 	c, t := r.Counts, r.Tests
 	return fmt.Sprintf("review: %d correctness (%d confirmed, %d unconfirmed), %d evidence gaps, %d push-back; %d tests written, %d passed, %d code bugs, %d wrong, %d untriaged; pod $%.2f, model $%.2f",
 		c.Correctness, c.Confirmed, c.Unconfirmed, c.EvidenceGaps, c.PushBack, t.Written, t.Passed, t.CodeBugs, t.Wrong, t.Untriaged, r.Cost.PodUSD, r.Cost.ModelUSD)
+}
+
+// sessionOf is a session's result: it ran when its after command did, whatever that command's exit status; a pass that
+// was stopped (a cap, a limit, a failure) has the reason in NotRun and no after command.
+func sessionOf(r Result, f Facts) Result {
+	sf := f.Session
+	r.Session = &Session{PassExit: sf.PassRC, AfterRan: sf.AfterRan, AfterExit: sf.AfterRC, AfterOutput: tail(sf.AfterOut, AfterOutputLimit)}
+	switch {
+	case f.NotRun != "":
+		r.NotRun = f.NotRun
+	case !sf.AfterRan:
+		r.NotRun = "the after command did not run"
+	default:
+		r.Ran = true
+		if sf.AfterRC == 124 {
+			r.Session.AfterNote = fmt.Sprintf("the after command ran past %d s", sf.AfterLimitS)
+		}
+	}
+	return r
+}
+
+func tail(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return "[earlier output is in the record's " + AfterOut + "]\n" + s[len(s)-n:]
 }

@@ -106,7 +106,7 @@ func TestAPathThatDoesNotExistIsFound(t *testing.T) {
 	}
 }
 
-func TestFrontMatterSectionsLinksPathsAndTheVerifiedCommitAreChecked(t *testing.T) {
+func TestFrontMatterSectionsLinksAndPathsAreChecked(t *testing.T) {
 	root, _ := soundMap(t)
 	write(t, root, "docs/map/alpha.md", "# no front matter\n")
 	body := ""
@@ -119,45 +119,21 @@ func TestFrontMatterSectionsLinksPathsAndTheVerifiedCommitAreChecked(t *testing.
 	write(t, root, "docs/map/beta.md", cardText([]string{}, "deadbeef", body+"[x](nowhere.md) [web](https://x.y/z.md) [up](#top)\n"))
 	found := problems(t, root)
 	want := []string{
-		"alpha.md has no front matter (paths, verified)",
+		"alpha.md has no front matter (paths)",
 		"beta.md has the sections ['What it is', 'Runs on', 'Used by', 'Touches', 'Tips', 'Removed'], " +
 			"not ['What it is', 'Runs on', 'Used by', 'Touches', 'Gotchas', 'Removed']",
 		"beta.md lists no paths",
 		"beta.md: link nowhere.md does not exist",
-		"beta.md: verified deadbeef is not a commit",
 	}
 	if !reflect.DeepEqual(found, want) {
 		t.Fatalf("got %q", found)
 	}
 }
 
-func TestAVerifiedCommitOffHeadsHistoryIsRefusedAndAnAncestorOrHeadPasses(t *testing.T) {
-	root, first := soundMap(t)
-	git(t, root, "add", "-A")
-	git(t, root, "commit", "-q", "-m", "cards")
-	head := git(t, root, "rev-parse", "HEAD")
-	// A commit that exists but is on no branch: the old head, amended away.
-	git(t, root, "commit", "-q", "--amend", "-m", "cards, amended")
-	amendedAway := head
-	write(t, root, "docs/map/alpha.md", cardText([]string{"tools/alpha.py", "app"}, first, ""))
-	write(t, root, "docs/map/beta.md", cardText([]string{"lib/work.py"}, git(t, root, "rev-parse", "HEAD"), ""))
-	if found := problems(t, root); len(found) != 0 {
-		t.Fatalf("ancestor and HEAD itself: %v", found)
-	}
-	write(t, root, "docs/map/beta.md", cardText([]string{"lib/work.py"}, amendedAway, ""))
-	want := []string{"beta.md: verified " + amendedAway + " is not on this branch (not an ancestor of HEAD)"}
-	if found := problems(t, root); !reflect.DeepEqual(found, want) {
-		t.Fatalf("got %q", found)
-	}
-}
-
-func TestAMissingVerifiedLineIsFoundAndRemovedAndReadmeAreNotCards(t *testing.T) {
-	root, head := soundMap(t)
+func TestRemovedAndReadmeAreNotCards(t *testing.T) {
+	root, _ := soundMap(t)
 	write(t, root, "docs/map/removed.md", "not a card\n")
-	text := strings.Replace(cardText([]string{"lib/work.py"}, head, ""), "verified: "+head+"\n", "", 1)
-	write(t, root, "docs/map/beta.md", text)
-	want := []string{"beta.md: verified is missing"}
-	if found := problems(t, root); !reflect.DeepEqual(found, want) {
+	if found := problems(t, root); len(found) != 0 {
 		t.Fatalf("got %v", found)
 	}
 }
@@ -188,7 +164,7 @@ func TestAConflictMarkerInTheBodyIsFoundAndSoIsOneInACardWithoutFrontMatter(t *t
 	write(t, root, "docs/map/alpha.md", "<<<<<<< ours\n# no front matter\n")
 	want := []string{
 		"alpha.md: line 1 is a conflict marker (<<<<<<< ours)",
-		"alpha.md has no front matter (paths, verified)",
+		"alpha.md has no front matter (paths)",
 		"beta.md: line 26 is a conflict marker (<<<<<<< ours)",
 		"beta.md: line 28 is a conflict marker (||||||| base)",
 		"beta.md: line 30 is a conflict marker (=======)",
@@ -211,16 +187,6 @@ func TestALoneSetextUnderlineOrAnOverlongRunIsNotAConflictMarker(t *testing.T) {
 	}
 }
 
-func TestTwoVerifiedLinesAreFound(t *testing.T) {
-	root, head := soundMap(t)
-	text := strings.Replace(cardText([]string{"lib/work.py"}, head, ""), "---\n# Subject", "verified: "+head+"\n---\n# Subject", 1)
-	write(t, root, "docs/map/beta.md", text)
-	want := []string{"beta.md: verified appears 2 times (one is allowed)"}
-	if found := problems(t, root); !reflect.DeepEqual(found, want) {
-		t.Fatalf("got %q", found)
-	}
-}
-
 func TestCRLFCardsReadTheSameAsLF(t *testing.T) {
 	root, head := soundMap(t)
 	crlf := strings.ReplaceAll(cardText([]string{"lib/work.py"}, head, ""), "\n", "\r\n")
@@ -230,9 +196,9 @@ func TestCRLFCardsReadTheSameAsLF(t *testing.T) {
 	}
 }
 
-func TestParseCardReadsPathsVerifiedSectionsAndLinks(t *testing.T) {
+func TestParseCardReadsPathsSectionsAndLinks(t *testing.T) {
 	card := parseCard("a.md", cardText([]string{"tools/x.py", "docs"}, "abc1234", "")+"[l](other.md#h) [w](http://x) [a](#a)\n")
-	if !card.HasFrontMatter || card.Verified != "abc1234" || !reflect.DeepEqual(card.Paths, []string{"tools/x.py", "docs"}) ||
+	if !card.HasFrontMatter || !reflect.DeepEqual(card.Paths, []string{"tools/x.py", "docs"}) ||
 		!reflect.DeepEqual(card.Sections, sections) || !reflect.DeepEqual(card.Links(), []string{"other.md"}) {
 		t.Fatalf("card: %+v links %v", card, card.Links())
 	}
@@ -292,7 +258,7 @@ func TestCouplingRefusesAnUncoupledBranchAndNamesTheCardsThenPasses(t *testing.T
 	git(t, root, "commit", "-q", "-am", "code only")
 	code, out, _ := runMain("coupling", "--root", root, "--base", base)
 	if code != 1 || !strings.HasPrefix(out, "map: the branch changes files under the paths of docs/map/alpha.md without") ||
-		!strings.Contains(out, "`verified:`") {
+		!strings.Contains(out, "`Card-checked: docs/map/<card>.md`") {
 		t.Fatalf("uncoupled: %d %q", code, out)
 	}
 	write(t, root, "docs/map/alpha.md", strings.Replace(alphaText(t, root), "None known.", "Checked.", 1))
@@ -312,13 +278,13 @@ func alphaText(t *testing.T, root string) string {
 }
 
 func TestCardsJSONCarriesWhatACoverageCheckReads(t *testing.T) {
-	root, head := soundMap(t)
+	root, _ := soundMap(t)
 	code, out, _ := runMain("cards", "--json", "--root", root)
 	var cards []map[string]any
 	if err := json.Unmarshal([]byte(out), &cards); err != nil || code != 0 {
 		t.Fatalf("%d %v %q", code, err, out)
 	}
-	if len(cards) != 2 || cards[0]["name"] != "alpha.md" || cards[0]["verified"] != head ||
+	if _, has := cards[0]["verified"]; has || len(cards) != 2 || cards[0]["name"] != "alpha.md" || cards[0]["reviewed"] != nil ||
 		!reflect.DeepEqual(cards[0]["paths"], []any{"tools/alpha.py", "app"}) ||
 		!strings.Contains(cards[0]["text"].(string), "## Gotchas") {
 		t.Fatalf("cards: %v", cards)

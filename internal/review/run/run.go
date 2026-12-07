@@ -77,7 +77,16 @@ type Job struct {
 	ResultPath           string
 	HeartbeatPath        string // optional: a JSON file replaced once a minute and at each stage change
 	Trial                bool   // marks the record, so the rates leave it out
+
+	// Session is `review session`: no writer, tests or triage; Prompt is the one pass's, and the project's after
+	// command runs once the pass ended within its caps and limits.
+	Session   bool
+	AfterArgs []string // the after command's positional parameters
+	Secrets   []Secret // further keys, uploaded as files for the after command
 }
+
+// Secret is a key (its text) and the file on the pod that holds it.
+type Secret struct{ File, Value string }
 
 var headRe = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 
@@ -94,13 +103,23 @@ func (s stopped) Error() string { return s.reason }
 func Run(ctx context.Context, d Deps, j Job) int {
 	j.ModelKey, j.DeployKey = scrub.Clean(j.ModelKey), scrub.Clean(j.DeployKey)
 	keys := []string{j.ModelKey, j.DeployKey}
+	secrets := make([]Secret, len(j.Secrets))
+	for i, sec := range j.Secrets {
+		secrets[i] = Secret{sec.File, scrub.Clean(sec.Value)}
+		keys = append(keys, secrets[i].Value)
+	}
+	j.Secrets = secrets
 	say := func(text string) { d.Say(scrub.Text(text, keys...)) }
 	if refusal := refusal(j); refusal != "" {
 		say("review: refused: " + refusal)
 		return ExitRefused
 	}
 	cfg := j.Config
-	runID := d.Clock.Now().UTC().Format("20060102-150405") + "-review-" + j.Plan + "-" + j.Head[:7]
+	kind := "-review-"
+	if j.Session {
+		kind = "-session-"
+	}
+	runID := d.Clock.Now().UTC().Format("20060102-150405") + kind + j.Plan + "-" + j.Head[:7]
 	meter := &harness.Meter{Cap: cfg.ModelCapUSD}
 	prog := newProgress(j.HeartbeatPath, d, say, j, runID, func() float64 { return meter.State().Spent })
 	prog.enter(stageWaiting)
@@ -166,7 +185,7 @@ func Run(ctx context.Context, d Deps, j Job) int {
 	}
 	res := result.Of(facts)
 	res.Published, res.PublishNote = s.publish(ctx, res)
-	code = write(j, res, say)
+	code = write(j, res, say, keys)
 	outcome := "not_run"
 	if res.Ran {
 		outcome = "ran"
@@ -179,6 +198,8 @@ func refusal(j Job) string {
 	switch {
 	case scrub.Clean(j.ModelKey) == "" || scrub.Clean(j.DeployKey) == "":
 		return "the model key and the deploy key must both be set"
+	case emptySecret(j.Secrets):
+		return "a secret file's key is empty"
 	case !config.SafeName(j.Plan) || !headRe.MatchString(j.Head):
 		return "the plan must be a plain name and the head a commit id"
 	}
@@ -186,6 +207,15 @@ func refusal(j Job) string {
 		return fmt.Sprintf("%s already has a result (%s); a paid run is not repeated for a head", j.Head[:7], j.ResultPath)
 	}
 	return ""
+}
+
+func emptySecret(secrets []Secret) bool {
+	for _, s := range secrets {
+		if scrub.Clean(s.Value) == "" {
+			return true
+		}
+	}
+	return false
 }
 
 func orElse(s, other string) string {
@@ -280,10 +310,10 @@ func (s *session) publish(ctx context.Context, res result.Result) (bool, string)
 }
 
 // write puts the result, scrubbed, at the path the caller gave and says it in a line; the exit status.
-func write(j Job, res result.Result, say func(string)) int {
+func write(j Job, res result.Result, say func(string), keys []string) int {
 	data, err := json.MarshalIndent(res, "", "  ")
 	if err == nil {
-		err = os.WriteFile(j.ResultPath, scrub.Bytes(data, j.ModelKey, j.DeployKey), 0o644)
+		err = os.WriteFile(j.ResultPath, scrub.Bytes(data, keys...), 0o644)
 	}
 	say(res.Summary())
 	if err != nil {

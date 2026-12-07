@@ -188,6 +188,8 @@ func kindOf(cmd string) string {
 		return "setup"
 	case strings.Contains(cmd, "INSTALL-CMD"):
 		return "install"
+	case strings.Contains(cmd, "AFTER-CMD"):
+		return "after"
 	case strings.Contains(cmd, "REPORT-CMD"):
 		return "report"
 	case strings.Contains(cmd, "TEST-CMD"):

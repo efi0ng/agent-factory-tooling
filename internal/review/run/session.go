@@ -45,6 +45,9 @@ type session struct {
 	triageNote string
 	last       string // the last pass's output
 	lastRC     int
+	afterRan   bool // a session's after command ran to its end, and with what exit status and output
+	afterRC    int
+	afterOut   string
 }
 
 func (s *session) dir(name string) string { return s.root + "/" + name }
@@ -58,6 +61,9 @@ func (s *session) facts() result.Facts {
 		Report: string(s.record[result.ReportFile]), Findings: string(s.record[result.FindingsFile]),
 		Verdicts: string(s.record[result.VerdictsFile]), TriageNote: s.triageNote, HarnessRC: s.harnessRC,
 		RecordNote: s.recordNote(), TestsTimedOut: s.timedOut, TestLimitS: cfg.Limits.TestS, Spend: s.meter.State(), PodCapUSD: cfg.PodCapUSD}
+	if s.j.Session {
+		f.Session = &result.SessionFacts{PassRC: s.harnessRC, AfterRan: s.afterRan, AfterRC: s.afterRC, AfterOut: s.afterOut, AfterLimitS: cfg.Limits.AfterS}
+	}
 	return f
 }
 
@@ -162,12 +168,27 @@ func (s *session) work(ctx context.Context) {
 
 func (s *session) stages(ctx context.Context) string {
 	cfg := s.j.Config
-	prompt, triagePrompt := s.j.Prompt, s.j.TriagePrompt
-	for p, data := range map[string]string{
-		s.dir("keys/model_key"): s.j.ModelKey, s.dir("keys/deploy_key"): s.j.DeployKey + "\n",
-		s.out("prompt.md"): prompt, s.out("triage-prompt.md"): triagePrompt,
-		s.out("writer-input.md"): prompt + writerFooter(s.out(result.FindingsFile), cfg.Entries()),
-	} {
+	files := map[string]string{s.dir("keys/model_key"): s.j.ModelKey, s.dir("keys/deploy_key"): s.j.DeployKey + "\n", s.out("prompt.md"): s.j.Prompt}
+	for _, sec := range s.j.Secrets {
+		files[sec.File] = sec.Value + "\n"
+	}
+	if !s.j.Session {
+		files[s.out("triage-prompt.md")] = s.j.TriagePrompt
+		files[s.out("writer-input.md")] = s.j.Prompt + writerFooter(s.out(result.FindingsFile), cfg.Entries())
+	}
+	if why := s.prepare(ctx, files); why != "" {
+		return why
+	}
+	if s.j.Session {
+		return s.sessionStages(ctx)
+	}
+	return s.reviewStages(ctx)
+}
+
+// prepare uploads the files, clones and sets up, installs and checks, and hands the secret files to the work user.
+func (s *session) prepare(ctx context.Context, files map[string]string) string {
+	cfg := s.j.Config
+	for p, data := range files {
 		if err := s.pod.Upload(ctx, p, []byte(data)); err != nil {
 			return fmt.Sprintf("the pod could not be used (%v)", err)
 		}
@@ -188,6 +209,58 @@ func (s *session) stages(ctx context.Context) string {
 	if _, _, why := s.run(ctx, "harness install", cfg.Limits.InstallS, "cd "+podssh.Quote(s.repo())+"; "+limited(cfg.Limits.InstallS, install)+" 2>&1 | tee "+podssh.Quote(s.out(result.InstallOut))); why != "" {
 		return why
 	}
+	return s.handOverSecrets(ctx)
+}
+
+// handOverSecrets gives the work user each secret file; their folders are the project's (setup makes them reachable).
+func (s *session) handOverSecrets(ctx context.Context) string {
+	if u := s.j.Config.WorkUser; u != "" {
+		for _, sec := range s.j.Secrets {
+			if _, _, why := s.run(ctx, "hand over a secret file", 60, "chown "+podssh.Quote(u)+" "+podssh.Quote(sec.File)); why != "" {
+				return why
+			}
+		}
+	}
+	return ""
+}
+
+// sessionStages is `review session`: one pass, then the after command, which runs only when the pass ended on its own,
+// within the model cap and its time limit (a pod cap, a stop or a lost pod end the job before this point).
+func (s *session) sessionStages(ctx context.Context) string {
+	cfg := s.j.Config
+	s.prog.enter(stageModel)
+	s.say("review: the session pass")
+	if why := s.pass(ctx, "session", cfg.Limits.HarnessS, s.out("prompt.md"), result.SessionOut, ""); why != "" {
+		return why
+	}
+	s.harnessOut, s.harnessRC = s.last, s.lastRC
+	if s.meter.State().Cut == "session" {
+		return fmt.Sprintf("the model spend cap ($%.2f) was reached by the session pass; the after command did not run", cfg.ModelCapUSD)
+	}
+	if s.harnessRC != 0 {
+		return s.failed("session pass", cfg.Limits.HarnessS, s.harnessRC, s.harnessOut)
+	}
+	if ctx.Err() != nil {
+		return ""
+	}
+	s.prog.enter(stageAfter)
+	s.say("review: the after command")
+	args := ""
+	if len(s.j.AfterArgs) > 0 {
+		args = "set -- " + quoteAll(s.j.AfterArgs) + "; "
+	}
+	var buf bytes.Buffer
+	script := "cd " + podssh.Quote(s.repo()) + "; " + limited(cfg.Limits.AfterS, args+cfg.Commands.After) + " 2>&1 | tee " + podssh.Quote(s.out(result.AfterOut))
+	rc, lost := s.exec(ctx, s.workShell(script), nil, &buf)
+	if lost != "" {
+		return lost
+	}
+	s.afterRan, s.afterRC, s.afterOut = true, rc, buf.String()
+	return ""
+}
+
+func (s *session) reviewStages(ctx context.Context) string {
+	cfg := s.j.Config
 	s.prog.enter(stageModel)
 	s.say("review: the harness reads the branch")
 	if why := s.pass(ctx, "writer", cfg.Limits.HarnessS, s.out("writer-input.md"), result.HarnessOut, "mkdir -p "+quoteAll(catchDirs(cfg))); why != "" {
@@ -257,7 +330,7 @@ func (s *session) triage(ctx context.Context, failing []string) string {
 // process group stopped (what it had done stays). It leaves the pass's output in s.last and its exit status in s.lastRC.
 func (s *session) pass(ctx context.Context, name string, seconds int, input, outFile, before string) string {
 	cfg := s.j.Config
-	if name == "writer" && !s.meter.Start(name) {
+	if (name == "writer" || name == "session") && !s.meter.Start(name) {
 		return ""
 	}
 	pid := s.out(name + ".pid")
@@ -307,7 +380,11 @@ func orTrue(cmd string) string {
 // fetch brings the pod's record back as files: the out folder and the catching tests.
 func (s *session) fetch(ctx context.Context) (map[string][]byte, error) {
 	cfg := s.j.Config
-	script := "cd " + podssh.Quote(s.root) + " && rm -rf out/tests && mkdir -p out/tests && " + copyCatchDirs(cfg) +
+	tests := "rm -rf out/tests && mkdir -p out/tests && " + copyCatchDirs(cfg)
+	if s.j.Session {
+		tests = "true"
+	}
+	script := "cd " + podssh.Quote(s.root) + " && " + tests +
 		"; rm -f out/*.pid; tar -cf - --exclude=__pycache__ -C out . 2>/dev/null"
 	var tarball bytes.Buffer
 	rc, lost := s.exec(ctx, s.workShell(script), nil, &tarball)
@@ -342,7 +419,7 @@ func (s *session) recordNote() string {
 		return ""
 	case len(s.record) == 0:
 		return "the record came back empty"
-	case s.record[result.ReportFile] == nil && s.record[result.HarnessOut] == nil:
+	case s.record[result.ReportFile] == nil && s.record[result.HarnessOut] == nil && !s.j.Session:
 		return "the record holds none of the tool's own files (no harness.txt, no harness.out): its findings and verdicts are unknown"
 	}
 	return ""

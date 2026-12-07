@@ -2,6 +2,7 @@
 // result.
 //
 //	review run --config F --plan P --branch B --head SHA --prompt FILE --triage-prompt FILE --result FILE [--heartbeat FILE] [--trial]
+//	review session --config F --plan P --branch B --head SHA --prompt FILE --result FILE [--heartbeat FILE] [--trial] [--after-arg ARG]...
 //	review needed --base REF --exclude GLOBS --min-lines N [--repo DIR]
 //	review rate --records DIR
 package main
@@ -18,6 +19,7 @@ import (
 )
 
 const usage = `usage: review run --config F --plan P --branch B --head SHA --prompt FILE --triage-prompt FILE --result FILE [--heartbeat FILE] [--trial]
+       review session --config F --plan P --branch B --head SHA --prompt FILE --result FILE [--heartbeat FILE] [--trial] [--after-arg ARG]...
        review needed --base REF --exclude GLOBS --min-lines N [--repo DIR]
        review rate --records DIR
        review --version`
@@ -33,7 +35,7 @@ func runMain(args []string, out, errs io.Writer) int {
 		fmt.Fprintln(out, versionLine())
 		return 0
 	}
-	commands := map[string]func([]string, io.Writer, io.Writer) (int, error){"run": runCommand, "needed": neededCommand, "rate": rateCommand}
+	commands := map[string]func([]string, io.Writer, io.Writer) (int, error){"run": runCommand, "session": sessionCommand, "needed": neededCommand, "rate": rateCommand}
 	command, ok := commands[args[0]]
 	if !ok {
 		fmt.Fprintf(errs, "review: unknown command %q\n%s\n", args[0], usage)

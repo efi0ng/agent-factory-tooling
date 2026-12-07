@@ -1,5 +1,5 @@
 // Package rate summarises the review records of a folder: per plan, the findings by kind, the confirmed code bugs, the
-// wrong tests and the wrong-test rate. Trials, runs that did not run and untriaged tests stay out of the rate.
+// wrong tests and the wrong-test rate. Trials, sessions, runs that did not run and untriaged tests stay out of the rate.
 package rate
 
 import (
@@ -54,7 +54,7 @@ func Read(dir string) ([]Plan, error) {
 			p = &Plan{Name: name}
 			by[name] = p
 		}
-		if err != nil || r.Trial || !r.Ran {
+		if err != nil || r.Trial || !r.Ran || r.Session != nil { // a session is not a review
 			p.Skipped++
 			continue
 		}

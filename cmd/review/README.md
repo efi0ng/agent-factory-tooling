@@ -20,6 +20,7 @@ read it as "nothing was paid".
 
 ```
 review run --config F --plan P --branch B --head SHA --prompt FILE --triage-prompt FILE --result FILE [--heartbeat FILE] [--trial]
+review session --config F --plan P --branch B --head SHA --prompt FILE --result FILE [--heartbeat FILE] [--trial] [--after-arg ARG]...
 review needed --base REF --exclude GLOBS --min-lines N [--repo DIR]
 review rate --records DIR
 ```
@@ -181,6 +182,53 @@ result), never a retelling of how the reviewer worked. A parser may rely on the 
 lead `title` or `point`; the keys do not change.
 
 The tool appends to the prompt where to write it. Prompt templates to start from are in [prompts.md](prompts.md).
+
+## session
+
+One headless pass that may edit the clone, then the project's own command on what it left. It is `run` without the
+writer, the tests and the triage: the same lease, caps, limits, scrub, heartbeat, result file and exit statuses (0 the
+session ran, 1 a pod was leased and it did not, 2 usage, 3 refused), the same upload of the keys as files, the same clone,
+`setup`, `install` and `check`. Then, in order:
+
+1. `commands.run` once with `--prompt` on stdin, as the work user (`limits.harness_seconds`, `model_cap_usd`);
+2. only when the pass ended on its own with exit 0, `commands.after` as the work user in the clone the pass left
+   (`limits.after_seconds`), once, with `--after-arg` values as its `$1`, `$2` ...; its output and exit status are kept;
+3. the record is brought back, scrubbed and kept as for `run`, and the lease released.
+
+A pass that took the model's spend past `model_cap_usd`, ran past `harness_seconds`, failed, or was stopped by the pod
+cap, the inactivity window, a refused renewal or an interrupt runs no after command; `not_run` says which. The after
+command's own failure is not a failure of the session: the session ran, and `session.after_exit` has its status. The
+file needs `commands.after` and `limits.after_seconds` and does not need `commands.report`, `[[tests]]` (or
+`catch_dir`, `commands.test`) or the test and triage limits; `inactive_minutes` must also be longer than
+`after_seconds`. A file for `run` may carry the same keys; `run` ignores them.
+
+Further keys: each `[[secret_files]]` entry names a variable on the caller (`env`) and an absolute path on the pod
+(`file`). The tool uploads the variable's text there as it does the model key (mode 600, never on a command line, scrubbed
+from the record, the result and what it says), and, with a `work_user`, hands the file to that user once `install` has
+run. Its folder must be one the work user can enter: put it under a folder `setup` makes reachable (`$REVIEW_ROOT/keys/`
+is the model key's own). A variable that is empty refuses the session (exit 3). An `--after-arg` is on the pod's command
+line and in no key's place: never give a key in one.
+
+The record has `session.out` (the pass's output), `after.out` (the after command's), the install output and the prompt.
+The result has `ran`, `not_run`, `record`, `cost` (as for `run`), `model_spend`, `pod_cap` and
+`session` = `{pass_exit, after_ran, after_exit, after_output (the last 20000 bytes; the record has all), after_note}`;
+`counts`, `tests` and the findings fields are empty. `review rate` leaves sessions out. Heartbeat stages are `waiting`,
+`setup`, `install`, `model` (the pass), `after`, `releasing`, `ended`. The run id is `<time>-session-<plan>-<head>`.
+
+Keys a session's file adds to the one `run` uses (each `[[secret_files]]` table goes with the other tables, after the
+top-level keys):
+
+```toml
+[[secret_files]]
+env = "APP_KEY"                       # the caller's variable holding the key's text
+file = "/work/review/keys/app.pem"    # on the pod
+
+[commands]
+after = 'bash scripts/publish.sh "$@"'   # runs in the clone as work_user; $@ are the --after-arg values
+
+[limits]
+after_seconds = 300
+```
 
 ## needed
 
