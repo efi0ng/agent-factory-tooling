@@ -16,24 +16,25 @@ import (
 
 // Config is the review file.
 type Config struct {
-	Model        string   `toml:"model"`          // told to the commands as $REVIEW_MODEL and named in the result
-	SSHKeyFile   string   `toml:"ssh_key_file"`   // this machine's private key; the pool puts its public key on every pod
-	ModelKeyEnv  string   `toml:"model_key_env"`  // the variable holding the model key
-	DeployKeyEnv string   `toml:"deploy_key_env"` // the variable holding the repository's deploy key (its text)
-	WaitMinutes  int      `toml:"wait_minutes"`   // how long to wait for a pod
-	RenewMinutes int      `toml:"renew_minutes"`  // how often the lease is renewed
-	ModelCapUSD  float64  `toml:"model_cap_usd"`  // the model's spend, both passes together, past which the pass is stopped
-	PodCapUSD    float64  `toml:"pod_cap_usd"`    // the lease's own pod cost past which the job is stopped
-	WorkDir      string   `toml:"work_dir"`       // on the pod; every run gets a fresh folder in it
-	CatchDir     string   `toml:"catch_dir"`      // one test entry's folder (with commands.test); see Tests
-	BaseBranch   string   `toml:"base_branch"`    // what the branch is reviewed against: origin/<base_branch>
-	RecordDir    string   `toml:"record_dir"`     // without git.record_ref: the local folder a run's record is written to, as <record_dir>/<run id>/
-	WorkUser     string   `toml:"work_user"`      // optional: the pod user the harness, report, tests and the review's own git run as; setup, install and check stay root
-	Tests        []Test   `toml:"tests"`          // the test entries, instead of catch_dir and commands.test
-	Pool         Pool     `toml:"pool"`
-	Git          Git      `toml:"git"`
-	Commands     Commands `toml:"commands"`
-	Limits       Limits   `toml:"limits"`
+	Model        string       `toml:"model"`          // told to the commands as $REVIEW_MODEL and named in the result
+	SSHKeyFile   string       `toml:"ssh_key_file"`   // this machine's private key; the pool puts its public key on every pod
+	ModelKeyEnv  string       `toml:"model_key_env"`  // the variable holding the model key
+	DeployKeyEnv string       `toml:"deploy_key_env"` // the variable holding the repository's deploy key (its text)
+	WaitMinutes  int          `toml:"wait_minutes"`   // how long to wait for a pod
+	RenewMinutes int          `toml:"renew_minutes"`  // how often the lease is renewed
+	ModelCapUSD  float64      `toml:"model_cap_usd"`  // the model's spend, both passes together, past which the pass is stopped
+	PodCapUSD    float64      `toml:"pod_cap_usd"`    // the lease's own pod cost past which the job is stopped
+	WorkDir      string       `toml:"work_dir"`       // on the pod; every run gets a fresh folder in it
+	CatchDir     string       `toml:"catch_dir"`      // one test entry's folder (with commands.test); see Tests
+	BaseBranch   string       `toml:"base_branch"`    // what the branch is reviewed against: origin/<base_branch>
+	RecordDir    string       `toml:"record_dir"`     // without git.record_ref: the local folder a run's record is written to, as <record_dir>/<run id>/
+	WorkUser     string       `toml:"work_user"`      // optional: the pod user the harness, report, tests and the review's own git run as; setup, install and check stay root
+	Tests        []Test       `toml:"tests"`          // the test entries, instead of catch_dir and commands.test
+	SecretFiles  []SecretFile `toml:"secret_files"`   // `review session` only: further keys uploaded as files for the after command
+	Pool         Pool         `toml:"pool"`
+	Git          Git          `toml:"git"`
+	Commands     Commands     `toml:"commands"`
+	Limits       Limits       `toml:"limits"`
 
 	// InactiveMinutes is optional: with a pod leased, that long without a byte of output from the stage's command and
 	// without a stage change stops the job. It must be longer than every limit; without it there is no inactivity stop.
@@ -51,6 +52,13 @@ type Test struct {
 	Dir     string `toml:"dir"`     // in the clone: where this entry's catching tests go
 	Command string `toml:"command"` // runs them (with $REVIEW_CATCH_DIR set to Dir); its output is read as Format
 	Format  string `toml:"format"`  // pytest or gotest
+}
+
+// SecretFile is a key the caller holds in an environment variable, uploaded to File on the pod (mode 600, never on a
+// command line) and handed to the work user.
+type SecretFile struct {
+	Env  string `toml:"env"`  // the caller's variable holding the key's text
+	File string `toml:"file"` // an absolute path on the pod
 }
 
 // Pool is how to reach the pod pool's broker.
@@ -77,6 +85,7 @@ type Commands struct {
 	Run     string `toml:"run"`     // one harness pass: the prompt on stdin, the model key in $REVIEW_MODEL_KEY_FILE
 	Report  string `toml:"report"`  // prints the harness version on its first line, then what else to record
 	Test    string `toml:"test"`    // runs the catching tests of the one entry given by catch_dir; its output is read as pytest's (-rfE)
+	After   string `toml:"after"`   // `review session` only: runs as the work user in the clone the pass left
 }
 
 // Limits are seconds a command may run before the pod stops it.
@@ -86,6 +95,7 @@ type Limits struct {
 	HarnessS int `toml:"harness_seconds"`
 	TestS    int `toml:"test_seconds"`
 	TriageS  int `toml:"triage_seconds"`
+	AfterS   int `toml:"after_seconds"` // `review session` only
 }
 
 var (
@@ -94,7 +104,13 @@ var (
 )
 
 // Load reads a review file and refuses unknown keys and missing or unusable values.
-func Load(path string) (Config, error) {
+func Load(path string) (Config, error) { return load(path, false) }
+
+// LoadSession is Load for `review session`: it needs commands.after and limits.after_seconds, and no report, tests or
+// triage.
+func LoadSession(path string) (Config, error) { return load(path, true) }
+
+func load(path string, session bool) (Config, error) {
 	var c Config
 	meta, err := toml.DecodeFile(path, &c)
 	if err != nil {
@@ -103,32 +119,43 @@ func Load(path string) (Config, error) {
 	if keys := meta.Undecoded(); len(keys) > 0 {
 		return Config{}, fmt.Errorf("%s: unknown key %s", path, keys[0])
 	}
-	if err := c.Validate(); err != nil {
+	if err := c.validate(session); err != nil {
 		return Config{}, fmt.Errorf("%s: %w", path, err)
 	}
 	return c, nil
 }
 
 // Validate names the first value that is missing or not usable.
-func (c Config) Validate() error {
-	for name, v := range map[string]string{
+func (c Config) Validate() error { return c.validate(false) }
+
+// ValidateSession is Validate for `review session`.
+func (c Config) ValidateSession() error { return c.validate(true) }
+
+func (c Config) validate(session bool) error {
+	strs := map[string]string{
 		"model": c.Model, "ssh_key_file": c.SSHKeyFile, "model_key_env": c.ModelKeyEnv, "deploy_key_env": c.DeployKeyEnv,
 		"work_dir": c.WorkDir, "base_branch": c.BaseBranch,
 		"pool.url": c.Pool.URL, "pool.credentials_file": c.Pool.CredentialsFile,
 		"git.repo_url":    c.Git.RepoURL,
 		"git.author_name": c.Git.AuthorName, "git.author_email": c.Git.AuthorEmail,
 		"commands.setup": c.Commands.Setup, "commands.install": c.Commands.Install, "commands.check": c.Commands.Check,
-		"commands.run": c.Commands.Run, "commands.report": c.Commands.Report,
-	} {
+		"commands.run": c.Commands.Run,
+	}
+	ints := map[string]int{
+		"wait_minutes": c.WaitMinutes, "renew_minutes": c.RenewMinutes, "limits.setup_seconds": c.Limits.SetupS,
+		"limits.install_seconds": c.Limits.InstallS, "limits.harness_seconds": c.Limits.HarnessS,
+	}
+	if session {
+		strs["commands.after"], ints["limits.after_seconds"] = c.Commands.After, c.Limits.AfterS
+	} else {
+		strs["commands.report"], ints["limits.test_seconds"], ints["limits.triage_seconds"] = c.Commands.Report, c.Limits.TestS, c.Limits.TriageS
+	}
+	for name, v := range strs {
 		if v == "" {
 			return fmt.Errorf("%s is needed", name)
 		}
 	}
-	for name, v := range map[string]int{
-		"wait_minutes": c.WaitMinutes, "renew_minutes": c.RenewMinutes, "limits.setup_seconds": c.Limits.SetupS,
-		"limits.install_seconds": c.Limits.InstallS, "limits.harness_seconds": c.Limits.HarnessS,
-		"limits.test_seconds": c.Limits.TestS, "limits.triage_seconds": c.Limits.TriageS,
-	} {
+	for name, v := range ints {
 		if v <= 0 {
 			return fmt.Errorf("%s is needed and must be above 0", name)
 		}
@@ -151,7 +178,33 @@ func (c Config) Validate() error {
 	if c.WorkDir[0] != '/' {
 		return errors.New("work_dir is an absolute path on the pod")
 	}
+	if err := c.validateSecretFiles(); err != nil {
+		return err
+	}
+	if session {
+		return nil
+	}
 	return c.validateTests()
+}
+
+var (
+	envRe  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	fileRe = regexp.MustCompile(`^/[A-Za-z0-9._/-]+$`)
+)
+
+// validateSecretFiles holds each secret file to a variable name and an absolute plain path, both used once.
+func (c Config) validateSecretFiles() error {
+	envs, files := map[string]bool{c.ModelKeyEnv: true, c.DeployKeyEnv: true}, map[string]bool{}
+	for i, f := range c.SecretFiles {
+		switch {
+		case !envRe.MatchString(f.Env) || !fileRe.MatchString(f.File) || strings.Contains(f.File, ".."):
+			return fmt.Errorf("secret_files[%d]: env is a variable name and file an absolute path on the pod (letters, digits, . _ - and /, no ..)", i)
+		case envs[f.Env] || files[f.File]:
+			return fmt.Errorf("secret_files[%d]: %s or %s is used twice", i, f.Env, f.File)
+		}
+		envs[f.Env], files[f.File] = true, true
+	}
+	return nil
 }
 
 // validateInactive holds the inactivity window to be longer than every stage's own limit, so a silent stage always ends
@@ -162,7 +215,7 @@ func (c Config) validateInactive() error {
 	}
 	l := c.Limits
 	for name, seconds := range map[string]int{"setup_seconds": l.SetupS, "install_seconds": l.InstallS, "harness_seconds": l.HarnessS,
-		"test_seconds": l.TestS, "triage_seconds": l.TriageS} {
+		"test_seconds": l.TestS, "triage_seconds": l.TriageS, "after_seconds": l.AfterS} {
 		if c.InactiveMinutes > 0 && c.Inactive() <= time.Duration(seconds)*time.Second {
 			return fmt.Errorf("inactive_minutes (%d) must be longer than limits.%s (%d)", c.InactiveMinutes, name, seconds)
 		}

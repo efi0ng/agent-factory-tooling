@@ -17,6 +17,7 @@ const (
 	stageModel     = "model"
 	stageTests     = "tests"
 	stageTriage    = "triage"
+	stageAfter     = "after"
 	stageReleasing = "releasing"
 	stageEnded     = "ended"
 )
