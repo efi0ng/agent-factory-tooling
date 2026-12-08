@@ -49,7 +49,9 @@ func (p *Pool) Enqueue(in RequestIn) *Ticket {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		if in.RefuseIfFull && !p.canServeLocked() {
-			w.done <- noPod("no pod is free and the pool is at its limit of %d", p.cfg.MaxPods)
+			o := noPod("no pod is free and the pool is at its limit of %d", p.cfg.MaxPods)
+			o.reply.Full = true
+			w.done <- o
 			return t
 		}
 		w.deadline = p.now().Add(time.Duration(in.WaitS) * time.Second)

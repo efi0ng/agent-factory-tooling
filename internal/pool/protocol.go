@@ -62,6 +62,7 @@ type Reply struct {
 	OK    bool   `json:"ok"`
 	Error string `json:"error,omitempty"`
 	NoPod bool   `json:"no_pod,omitempty"`
+	Full  bool   `json:"full,omitempty"` // with no_pod: the refusal is because the pool is full (refuse_if_full), not a wait that timed out
 
 	Lease     string     `json:"lease,omitempty"` // a grant only
 	State     string     `json:"state,omitempty"` // held or released (mine, release)

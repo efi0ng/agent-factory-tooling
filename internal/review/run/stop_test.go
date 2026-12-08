@@ -280,11 +280,28 @@ func TestOnlyThePoolsNoPodReplyIsNoPod(t *testing.T) {
 func TestRefuseIfFullMakesTheFirstNoPodFinal(t *testing.T) {
 	r := newRig(t)
 	r.job.Config.RefuseIfFull = true
-	r.pool.noPod = true
+	r.pool.noPod, r.pool.full = true, true
 	if code := run.Run(context.Background(), r.deps(), r.job); code != run.ExitRefused || len(r.pool.requests) != 1 || !r.pool.requests[0].RefuseIfFull {
 		t.Fatalf("exit %d, requests %+v", code, r.pool.requests)
 	}
 	if !strings.Contains(r.output(), "no pod") || r.pool.Releases() != 0 {
 		t.Fatalf("said:\n%s\nreleases %d", r.output(), r.pool.Releases())
+	}
+}
+
+// Claim: with refuse_if_full only the pool's "full" refusal is final. A "no pod" without the mark is a round that timed
+// out on a pool with room (it is renting a pod), so the next round is asked and its grant is taken.
+func TestRefuseIfFullWaitsForAPoolWithRoom(t *testing.T) {
+	r := newRig(t)
+	r.job.Config.RefuseIfFull = true
+	r.pool.noPodRounds = 2
+	code, res := r.run()
+	if code != run.ExitRan || !res.Ran || len(r.pool.requests) != 3 {
+		t.Fatalf("exit %d, %d requests", code, len(r.pool.requests))
+	}
+	for i, in := range r.pool.requests {
+		if !in.RefuseIfFull || in.WaitS != 60 {
+			t.Fatalf("round %d: %+v", i, in)
+		}
 	}
 }

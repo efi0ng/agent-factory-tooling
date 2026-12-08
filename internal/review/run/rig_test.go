@@ -85,6 +85,7 @@ type fakePool struct {
 	grantedAt   time.Time
 	refuse      bool // refuse renewals
 	noPod       bool
+	full        bool // the "no pod" carries the pool's full mark
 	down        bool // the pool does not answer
 	releaseErr  error
 	noPodRounds int         // the first this many requests get "no pod"
@@ -114,7 +115,7 @@ func (p *fakePool) Request(ctx context.Context, in pool.RequestIn) (pool.Reply, 
 	}
 	if p.noPod || len(p.requests) <= p.noPodRounds {
 		p.clock.Advance(time.Duration(in.WaitS) * time.Second) // the pool answers "no pod" after the wait it was given
-		return pool.Reply{V: 1, NoPod: true, Error: "no pod"}, nil
+		return pool.Reply{V: 1, NoPod: true, Full: p.full, Error: "no pod"}, nil
 	}
 	p.grantedAt = p.clock.Now()
 	return pool.Reply{V: 1, OK: true, Lease: "lease-1", PricePerH: podPrice,
