@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -51,6 +53,7 @@ type cloud struct {
 	auths    []string
 	bodies   []string
 	keyPosts int // Vast.ai: public keys posted to an instance
+	page     int // Vast.ai: instances a page of the list; 0: all in one
 }
 
 func newCloud(t *testing.T, kind string, ssh *sshtest.Server, cards ...card) *cloud {
@@ -98,34 +101,44 @@ func (c *cloud) handle(w http.ResponseWriter, r *http.Request) {
 			"cost": c.cost(id), "ssh": map[string]any{"direct": map[string]any{"host": c.ssh.Address, "port": c.ssh.Port, "username": "root"}}})
 	case c.kind == "runpod" && r.Method == "DELETE" && strings.HasPrefix(path, "/pods/"):
 		c.remove(strings.TrimPrefix(path, "/pods/"))
-	case c.kind == "vast" && r.Method == "GET" && path == "/bundles/":
+	case c.kind == "vast" && r.Method == "GET" && path == "/v0/bundles/":
 		var offers []map[string]any
 		for i, k := range c.cards {
 			offers = append(offers, map[string]any{"id": i + 1, "gpu_name": k.name, "dph_total": k.price})
 		}
 		reply(map[string]any{"offers": offers})
-	case c.kind == "vast" && r.Method == "PUT" && strings.HasPrefix(path, "/asks/"):
+	case c.kind == "vast" && r.Method == "PUT" && strings.HasPrefix(path, "/v0/asks/"):
 		var req struct{ Label string }
 		_ = json.Unmarshal(body, &req)
 		id := strconv.Itoa(700 + len(c.created))
-		offer, _ := strconv.Atoi(strings.Trim(strings.TrimPrefix(path, "/asks/"), "/"))
+		offer, _ := strconv.Atoi(strings.Trim(strings.TrimPrefix(path, "/v0/asks/"), "/"))
 		c.pods[id], c.prices[id] = req.Label, c.cards[offer-1].price
 		c.created, c.asked = append(c.created, string(body)), append(c.asked, c.cards[offer-1].name)
 		contract, _ := strconv.Atoi(id)
 		reply(map[string]any{"new_contract": contract})
-	case c.kind == "vast" && r.Method == "POST" && strings.HasSuffix(path, "/ssh/"):
+	case c.kind == "vast" && r.Method == "POST" && strings.HasPrefix(path, "/v0/instances/") && strings.HasSuffix(path, "/ssh/"):
 		c.keyPosts++
 		reply(map[string]any{"success": true})
-	case c.kind == "vast" && r.Method == "GET" && path == "/instances/":
-		var instances []map[string]any
-		for id, name := range c.all() {
+	case c.kind == "vast" && r.Method == "GET" && path == "/v1/instances/":
+		// As Vast.ai's v1 list: in id order, c.page instances a page (0: all), next_token naming the last one sent.
+		all := c.all()
+		ids := slices.Sorted(maps.Keys(all))
+		if after := r.URL.Query().Get("after_token"); after != "" {
+			ids = ids[slices.Index(ids, after)+1:]
+		}
+		var next any
+		if c.page > 0 && len(ids) > c.page {
+			ids, next = ids[:c.page], ids[c.page-1]
+		}
+		instances := []map[string]any{}
+		for _, id := range ids {
 			n, _ := strconv.Atoi(id)
-			instances = append(instances, map[string]any{"id": n, "label": name, "actual_status": "running", "public_ipaddr": c.ssh.Address,
+			instances = append(instances, map[string]any{"id": n, "label": all[id], "actual_status": "running", "public_ipaddr": c.ssh.Address,
 				"dph_total": c.cost(id), "ports": map[string]any{"22/tcp": []map[string]any{{"HostPort": strconv.Itoa(c.ssh.Port)}}}})
 		}
-		reply(map[string]any{"instances": instances})
-	case c.kind == "vast" && r.Method == "DELETE" && strings.HasPrefix(path, "/instances/"):
-		c.remove(strings.Trim(strings.TrimPrefix(path, "/instances/"), "/"))
+		reply(map[string]any{"instances": instances, "next_token": next})
+	case c.kind == "vast" && r.Method == "DELETE" && strings.HasPrefix(path, "/v0/instances/"):
+		c.remove(strings.Trim(strings.TrimPrefix(path, "/v0/instances/"), "/"))
 	default:
 		http.Error(w, fmt.Sprintf("unexpected %s %s", r.Method, path), http.StatusNotFound)
 	}
