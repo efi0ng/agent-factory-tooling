@@ -25,7 +25,7 @@ func requestPod(ctx context.Context, d Deps, j Job, runID string, say func(strin
 	for {
 		roundStart := d.Clock.Now()
 		rctx, cancel := context.WithTimeout(ctx, deadline)
-		reply, err := d.Pool.Request(rctx, pool.RequestIn{V: pool.ProtocolVersion, Plan: j.Plan, Branch: j.Branch, Run: runID, WaitS: roundWaitS})
+		reply, err := d.Pool.Request(rctx, pool.RequestIn{V: pool.ProtocolVersion, Plan: j.Plan, Branch: j.Branch, Run: runID, WaitS: roundWaitS, RefuseIfFull: j.Config.RefuseIfFull})
 		cancel()
 		switch {
 		case err != nil:
@@ -37,7 +37,7 @@ func requestPod(ctx context.Context, d Deps, j Job, runID string, say func(strin
 			return pool.Reply{}, ExitNotRun
 		case reply.OK && reply.Pod != nil && reply.Lease != "":
 			return reply, 0
-		case reply.NoPod && d.Clock.Now().Sub(start) < j.Config.Wait():
+		case reply.NoPod && !j.Config.RefuseIfFull && d.Clock.Now().Sub(start) < j.Config.Wait():
 			if early := roundWaitS*time.Second - d.Clock.Now().Sub(roundStart); early > 0 { // an early "no pod" is not asked again at once
 				select {
 				case <-ctx.Done():

@@ -1,6 +1,7 @@
 package pool_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -76,5 +77,51 @@ func TestCapacityArrivalOrderIdleFirstAndNoPod(t *testing.T) {
 	r.release(y.Lease)
 	if next := c.Wait(r.ctx); !next.OK || next.Pod.Name != y.Pod.Name || r.fake.Rented() != 2 {
 		t.Fatalf("the next waiter: %+v, %d rented", next, r.fake.Rented())
+	}
+}
+
+func (r *rig) askIfFull(plan string) pool.Reply {
+	r.t.Helper()
+	ctx, cancel := context.WithTimeout(r.ctx, 2*time.Second) // a request that waits instead of refusing fails here, not by hanging
+	defer cancel()
+	return r.pool.Enqueue(pool.RequestIn{V: pool.ProtocolVersion, Plan: plan, Branch: "b", WaitS: 600, RefuseIfFull: true}).Wait(ctx)
+}
+
+// Claims: a request with refuse_if_full at max_pods with no idle pod is answered "no pod" at once, rents nothing and
+// leaves no waiter (a pod released afterwards stays idle); without the field the same request waits.
+func TestRefuseIfFullAnswersNoPodAtOnceAndLeavesNothing(t *testing.T) {
+	r := newRig(t, testConfig)
+	a, b := r.request("a"), r.request("b")
+	no := r.askIfFull("x")
+	if no.OK || !no.NoPod || !strings.Contains(no.Error, "no pod") || r.fake.Rented() != 2 {
+		t.Fatalf("a full pool answered %+v, %d rented", no, r.fake.Rented())
+	}
+	r.release(a.Lease)
+	if v, _ := r.podOf(a.Pod.Name); v.Status != pool.StatusIdle || v.Leased != nil {
+		t.Fatalf("a refused request left a waiter that took the released pod: %+v", v)
+	}
+	c := r.request("c")
+	ctx, cancel := context.WithTimeout(r.ctx, 50*time.Millisecond)
+	defer cancel()
+	waits := r.pool.Enqueue(pool.RequestIn{V: pool.ProtocolVersion, Plan: "d", Branch: "b", WaitS: 600}).Wait(ctx)
+	if waits.NoPod || waits.OK {
+		t.Fatalf("a request without the field was answered at once: %+v", waits)
+	}
+	r.release(b.Lease)
+	r.release(c.Lease)
+}
+
+// Claims: with refuse_if_full an idle pod is still granted at max_pods, and below max_pods the pool rents one.
+func TestRefuseIfFullStillGrantsIdleAndRentsBelowTheLimit(t *testing.T) {
+	r := newRig(t, testConfig)
+	a := r.request("a")
+	got := r.askIfFull("x") // one pod, limit 2: rents
+	if !got.OK || r.fake.Rented() != 2 {
+		t.Fatalf("below the limit: %+v, %d rented", got, r.fake.Rented())
+	}
+	r.release(a.Lease)
+	idle := r.askIfFull("y") // two pods, one idle: granted, nothing more rented
+	if !idle.OK || idle.Pod.Name != a.Pod.Name || r.fake.Rented() != 2 {
+		t.Fatalf("an idle pod at the limit: %+v, %d rented", idle, r.fake.Rented())
 	}
 }

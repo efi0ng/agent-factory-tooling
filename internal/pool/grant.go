@@ -48,6 +48,10 @@ func (p *Pool) Enqueue(in RequestIn) *Ticket {
 	default:
 		p.mu.Lock()
 		defer p.mu.Unlock()
+		if in.RefuseIfFull && !p.canServeLocked() {
+			w.done <- noPod("no pod is free and the pool is at its limit of %d", p.cfg.MaxPods)
+			return t
+		}
 		w.deadline = p.now().Add(time.Duration(in.WaitS) * time.Second)
 		p.waiters = append(p.waiters, w)
 		p.dispatchLocked()
@@ -130,6 +134,18 @@ func (p *Pool) dispatchLocked() {
 			return
 		}
 	}
+}
+
+// canServeLocked is whether one more request, behind those already waiting, gets a pod without waiting for a release:
+// an idle pod, a rental under way, or room under max_pods to rent one.
+func (p *Pool) canServeLocked() bool {
+	supply := p.cfg.MaxPods - len(p.pods)
+	for _, pd := range p.pods {
+		if !pd.ready || (!pd.removing && pd.Lease == "") {
+			supply++
+		}
+	}
+	return supply > len(p.waiters)
 }
 
 func (p *Pool) oldestIdleLocked() *pod {
