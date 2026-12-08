@@ -1,5 +1,11 @@
 # pod-pool changelog
 
+## 0.5.0
+
+`broker-config` also writes the logins of the job service (`job-runner`): `jobs.json` for `job-runner serve`, in the account `CI` and allowed only its own bucket `jobs` and the four `jobs.` services; and `jobcaller.json` for the callers, in a new account `JOBCALLER` that imports only those four services. The agents' and the monitor's accounts get no `jobs.` subject, and the pool's, agents' and monitor's rights are unchanged. Every login's password is new on each run, as before: run `broker-config` and restart the broker and every service that uses a login.
+
+`pods.request` takes an optional field `refuse_if_full` (the protocol version stays 1): when no pod is idle or being rented and `max_pods` is reached, the pool answers "no pod" at once, renting nothing and queueing nothing. An idle pod is still granted, and below `max_pods` the pool rents and waits as before. A pool that predates the field ignores it and waits.
+
 ## 0.4.1
 
 Pods on Vast.ai are listed again: Vast.ai refuses its old list address (410 since 2026-12-07), so `sweep`, `list --provider`, the wait for a rented pod to start and the pool's own removal of idle pods all failed there. The list is now read from `/api/v1/instances/`, every page of it. No other call changed. Install the new binary and restart the pool.

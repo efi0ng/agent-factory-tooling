@@ -1,5 +1,9 @@
 # review changelog
 
+## 0.7.0
+
+New optional config key `refuse_if_full` (default false): the request carries `refuse_if_full`, and a "no pod" answer is final at once (exit 3, "no pod" said, nothing leased) instead of the 60 s rounds until `wait_minutes`. Without the key nothing changes. It needs a `pod-pool` that knows the field; an older pool ignores it and the request waits its 60 s round.
+
 ## 0.6.0
 
 New `review session --config F --plan P --branch B --head SHA --prompt FILE --result FILE [--heartbeat FILE] [--trial] [--after-arg ARG]...`: leases a pod, clones the branch, runs `setup`, `install` and `check`, runs one headless pass (`commands.run`, the prompt on stdin) as `work_user`, and then, only if the pass ended on its own within `model_cap_usd` and `limits.harness_seconds`, the project's `commands.after` as `work_user` in the clone the pass left (`limits.after_seconds`). No writer, tests or triage. The result has a `session` object (`pass_exit`, `after_ran`, `after_exit`, `after_output`) and the usual cost; the record has `session.out` and `after.out`. A pass stopped by a cap or a limit runs no `after`, and `not_run` says which.
