@@ -1,5 +1,9 @@
 # map-check changelog
 
+## 1.6.1
+
+`coupling`: a `Card-checked:` line names a card only when its value is one word. A line whose value has several words is prose (a message that wrapped so a line begins with the words) and is ignored: no error, and it covers no card. A one-word value that is no card is still an error. `Card-reviewed:` lines are read the same way.
+
 ## 1.6.0
 
 `map-check` no longer reads a card's `verified:` line. `check` drops the rules that it must exist, appear once and name an ancestor commit; a card that still carries one passes, and `cards --json` no longer has the `verified` field.
