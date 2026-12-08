@@ -125,3 +125,12 @@ func TestTheInactivityWindowMustBeLongerThanEveryStageLimit(t *testing.T) {
 		t.Error("a negative window was accepted")
 	}
 }
+
+// Claim: refuse_if_full is optional and off without it (an older file keeps the rounds).
+func TestRefuseIfFullIsOptionalAndOffByDefault(t *testing.T) {
+	older, err := load(t, `catch_dir = "c"`, `test = "t"`)
+	on, err2 := load(t, "catch_dir = \"c\"\nrefuse_if_full = true", `test = "t"`)
+	if err != nil || err2 != nil || older.RefuseIfFull || !on.RefuseIfFull {
+		t.Fatalf("older %v (%v), set %v (%v)", older.RefuseIfFull, err, on.RefuseIfFull, err2)
+	}
+}

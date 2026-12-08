@@ -274,3 +274,17 @@ func TestOnlyThePoolsNoPodReplyIsNoPod(t *testing.T) {
 		})
 	}
 }
+
+// Claim: with refuse_if_full the pool is asked once, with the field set, and its "no pod" is final at once (exit 3,
+// "no pod" said, nothing leased) however much wait_minutes is left; without it the rounds go on (the test above).
+func TestRefuseIfFullMakesTheFirstNoPodFinal(t *testing.T) {
+	r := newRig(t)
+	r.job.Config.RefuseIfFull = true
+	r.pool.noPod = true
+	if code := run.Run(context.Background(), r.deps(), r.job); code != run.ExitRefused || len(r.pool.requests) != 1 || !r.pool.requests[0].RefuseIfFull {
+		t.Fatalf("exit %d, requests %+v", code, r.pool.requests)
+	}
+	if !strings.Contains(r.output(), "no pod") || r.pool.Releases() != 0 {
+		t.Fatalf("said:\n%s\nreleases %d", r.output(), r.pool.Releases())
+	}
+}

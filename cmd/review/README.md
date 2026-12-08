@@ -14,7 +14,7 @@ granted and nothing is written when none is.
 The request goes in rounds: each asks the pool to wait 60 s and has its own 90 s deadline (the broker refuses a reply
 later than its export's 2-minute window), and after a "no pod" reply the tool asks again until `wait_minutes` is used up.
 The pool keeps renting a pod it started and grants it to a later round, so no second pod is rented. Only the pool's own
-"no pod" after the whole wait is exit 3. A request that ends any other way (a round's deadline, an interrupt, a signal, a
+"no pod" after the whole wait is exit 3 (with `refuse_if_full = true` in the config, the pool refuses a request at once when no pod is idle or being rented and `max_pods` is reached, and that first "no pod" is final: exit 3 with no wait). A request that ends any other way (a round's deadline, an interrupt, a signal, a
 lost broker connection) exits 1 and writes no result: the pool may already have granted a pod, so the caller must not
 read it as "nothing was paid".
 
@@ -102,6 +102,7 @@ ssh_key_file = "/home/me/.ssh/pod"   # its public key is in the pool's rental.pu
 model_key_env = "MODEL_API_KEY"
 deploy_key_env = "REPO_DEPLOY_KEY"   # holds the key's text
 wait_minutes = 20
+# refuse_if_full = true            # optional: a full pool says "no pod" at once, final (exit 3), instead of waiting wait_minutes
 renew_minutes = 5
 inactive_minutes = 20              # optional: no output for this long stops the job; longer than every limit below
 model_cap_usd = 2.00

@@ -21,6 +21,7 @@ type Config struct {
 	ModelKeyEnv  string       `toml:"model_key_env"`  // the variable holding the model key
 	DeployKeyEnv string       `toml:"deploy_key_env"` // the variable holding the repository's deploy key (its text)
 	WaitMinutes  int          `toml:"wait_minutes"`   // how long to wait for a pod
+	RefuseIfFull bool         `toml:"refuse_if_full"` // optional: a full pool (no idle pod, max_pods reached) says "no pod" at once, and that is final (exit 3)
 	RenewMinutes int          `toml:"renew_minutes"`  // how often the lease is renewed
 	ModelCapUSD  float64      `toml:"model_cap_usd"`  // the model's spend, both passes together, past which the pass is stopped
 	PodCapUSD    float64      `toml:"pod_cap_usd"`    // the lease's own pod cost past which the job is stopped

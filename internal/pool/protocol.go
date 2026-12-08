@@ -28,12 +28,17 @@ const (
 )
 
 // RequestIn is `pods.request`: the reply waits until a pod is granted, or answers "no pod" after WaitS seconds.
+//
+// RefuseIfFull asks for "no pod" at once when no pod can be had now: none idle, none being rented and max_pods reached.
+// A request that can be served, or that makes the pool rent below its limit, waits as without it. The field is
+// optional, so the protocol version stays: a pool that predates it ignores it and waits.
 type RequestIn struct {
-	V      int    `json:"v"`
-	Plan   string `json:"plan"`
-	Branch string `json:"branch"`
-	Run    string `json:"run"`
-	WaitS  int    `json:"wait_s"`
+	V            int    `json:"v"`
+	Plan         string `json:"plan"`
+	Branch       string `json:"branch"`
+	Run          string `json:"run"`
+	WaitS        int    `json:"wait_s"`
+	RefuseIfFull bool   `json:"refuse_if_full,omitempty"`
 }
 
 // LeaseIn is `pods.renew`, `pods.mine` and `pods.release`: the lease id the grant returned is the only credential.
