@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/efi0ng/agent-factory-tooling/internal/brokerconf"
+	"github.com/efi0ng/agent-factory-tooling/internal/jobs"
 	"github.com/efi0ng/agent-factory-tooling/internal/pool"
 	"github.com/efi0ng/agent-factory-tooling/internal/pool/pooltest"
 	"github.com/nats-io/nats.go"
@@ -164,5 +165,85 @@ func TestCalloutKeepsEveryStaticLoginAndServeAndDriverHoldTheirRights(t *testing
 	}
 	if m, err := written.NextMsg(200 * time.Millisecond); err == nil {
 		t.Errorf("the driver published a written event: %s", m.Subject)
+	}
+}
+
+// Claim 4: with the job service running on its own login, the agents' and the monitor's logins are refused every
+// jobs. subject (no responder, as for the pool's services they are not given); the caller login reaches the four jobs.
+// subjects and no pods. one; the job login reaches its own bucket and not the pool's, and the pool's login not the job's.
+func TestJobLoginsHoldOnlyTheirRights(t *testing.T) {
+	dir := t.TempDir()
+	if err := brokerconf.Write(dir, pool.Broker{Listen: "127.0.0.1:-1", StoreDir: filepath.Join(dir, "js")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	srv := pooltest.Server(t, filepath.Join(dir, brokerconf.ConfigFile))
+	login := func(file string) *nats.Conn {
+		c, err := brokerconf.LoadCredentials(filepath.Join(dir, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pooltest.Connect(t, srv, nats.UserInfo(c.User, c.Password))
+	}
+	service, caller, agent, monitor, poolConn := login(brokerconf.JobsCred), login(brokerconf.CallerCred),
+		login(brokerconf.AgentCred), login(brokerconf.MonitorCred), login(brokerconf.PoolCred)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	js, err := jetstream.New(service)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := jobs.Config{GraceSeconds: 1, LogDir: filepath.Join(dir, "logs"), Kinds: map[string]jobs.Kind{"x": {Command: []string{"x"}, Dir: dir, TimeLimitSeconds: 1}}}
+	m, err := jobs.Open(ctx, jobs.Options{Config: cfg, JS: js})
+	if err != nil {
+		t.Fatalf("the job login could not open its bucket: %v", err)
+	}
+	stop, err := m.Serve(service)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { stop(); cancel(); m.Wait() }()
+
+	for _, subject := range jobs.Services {
+		if _, err := caller.Request(subject, []byte(`{"v":1,"id":"a"}`), 10*time.Second); err != nil {
+			t.Errorf("the caller could not call %s: %v", subject, err)
+		}
+		for name, nc := range map[string]*nats.Conn{"agent": agent, "monitor": monitor} {
+			if _, err := nc.Request(subject, []byte(`{"v":1,"id":"a","kind":"x"}`), time.Second); !errors.Is(err, nats.ErrNoResponders) {
+				t.Errorf("the %s login called %s: %v", name, subject, err)
+			}
+		}
+		// The pool's own login is in the service's account, so it is held by its publish rights, not by an import.
+		if _, err := poolConn.Request(subject, []byte(`{"v":1,"id":"a","kind":"x"}`), 500*time.Millisecond); err == nil {
+			t.Errorf("the pool login called %s", subject)
+		}
+	}
+	for _, subject := range pool.Services {
+		if _, err := caller.Request(subject, []byte(`{"v":1}`), time.Second); !errors.Is(err, nats.ErrNoResponders) {
+			t.Errorf("the job caller called %s: %v", subject, err)
+		}
+	}
+	if reply, err := caller.Request(jobs.SubjectGet, []byte(`{"v":1,"id":"a"}`), 10*time.Second); err != nil || !strings.Contains(string(reply.Data), `"unknown":true`) {
+		t.Errorf("the caller's get: %v %v", reply, err)
+	}
+	denied := func() context.Context { // a refused call is never answered: each gets its own second
+		c, cancel := context.WithTimeout(ctx, time.Second)
+		t.Cleanup(cancel)
+		return c
+	}
+	jobsJS, _ := jetstream.New(service)
+	if _, err := jobsJS.KeyValue(denied(), pool.Bucket); err == nil {
+		t.Error("the job login reached the pool's bucket")
+	}
+	if _, err := jobsJS.CreateKeyValue(denied(), jetstream.KeyValueConfig{Bucket: pool.Bucket}); err == nil {
+		t.Error("the job login made the pool's bucket")
+	}
+	poolJS, _ := jetstream.New(poolConn)
+	if _, err := poolJS.KeyValue(denied(), jobs.Bucket); err == nil {
+		t.Error("the pool login reached the job bucket")
+	}
+	callerJS, _ := jetstream.New(caller)
+	if _, err := callerJS.KeyValue(denied(), jobs.Bucket); err == nil {
+		t.Error("the job caller reached the job bucket")
 	}
 }
