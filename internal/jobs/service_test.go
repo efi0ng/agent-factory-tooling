@@ -2,6 +2,7 @@ package jobs_test
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -11,7 +12,9 @@ import (
 // Claim: over the broker, a request of another protocol version is refused and starts nothing; get of an id the service
 // has no record of says so (Unknown), which no answer at all does not; stop with no id stops every running job.
 func TestTheServicesAnswerBySubject(t *testing.T) {
-	r := newRig(t, 1, map[string]jobs.Kind{"sleep": kind(120, nil, "sleep")})
+	marks := t.TempDir()
+	r := newRig(t, 1, map[string]jobs.Kind{"sleep": kind(120, nil, "sleep"),
+		"one": kind(120, nil, "beat", filepath.Join(marks, "one")), "two": kind(120, nil, "beat", filepath.Join(marks, "two"))})
 	stop, err := r.m.Serve(r.nc)
 	if err != nil {
 		t.Fatal(err)
@@ -36,9 +39,10 @@ func TestTheServicesAnswerBySubject(t *testing.T) {
 		t.Errorf("get of an id never started: %+v", reply)
 	}
 	for _, id := range []string{"one", "two"} {
-		if reply := ask(jobs.SubjectStart, jobs.StartIn{V: 1, ID: id, Kind: "sleep"}); !reply.OK || reply.V != 1 {
+		if reply := ask(jobs.SubjectStart, jobs.StartIn{V: 1, ID: id, Kind: id}); !reply.OK || reply.V != 1 {
 			t.Fatalf("start %s: %+v", id, reply)
 		}
+		grows(t, filepath.Join(marks, id)) // running and past its start-up: the interrupt is ignored from here
 	}
 	if reply := ask(jobs.SubjectStop, jobs.StopIn{V: 1}); !reply.OK || len(reply.Jobs) != 2 {
 		t.Errorf("stop of all: %+v", reply)

@@ -9,7 +9,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
-	"syscall"
 	"testing"
 	"time"
 
@@ -39,13 +38,13 @@ func helper(args []string) {
 	case "echo": // echo ARG...: prints its arguments
 		fmt.Println(args[1:])
 	case "sleep":
-		signal.Ignore(os.Interrupt, syscall.SIGTERM)
+		ignoreInterrupt()
 		time.Sleep(time.Minute)
 	case "beat": // beat FILE: appends a byte every 20 ms, so a test sees whether it still runs
-		signal.Ignore(os.Interrupt, syscall.SIGTERM)
+		ignoreInterrupt()
 		beat(args[1])
 	case "tree": // tree FILE: starts a child that beats FILE.child, and beats FILE itself
-		signal.Ignore(os.Interrupt, syscall.SIGTERM)
+		ignoreInterrupt()
 		child := exec.Command(self(), "helper", "beat", args[1]+".child")
 		if err := child.Start(); err != nil {
 			os.Exit(9)
