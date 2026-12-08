@@ -1,5 +1,9 @@
 # pod-pool changelog
 
+## 0.5.1
+
+The reply to a request refused at once because the pool is full (`refuse_if_full`) carries `"full": true` next to `no_pod` (an optional field; protocol version stays 1). The "no pod within N s" answer of a request that waited does not. A consumer needs this tool and `review` released together: `review` with `refuse_if_full` now treats a "no pod" as final at once only when it carries `full`.
+
 ## 0.5.0
 
 `broker-config` also writes the logins of the job service (`job-runner`): `jobs.json` for `job-runner serve`, in the account `CI` and allowed only its own bucket `jobs` and the four `jobs.` services; and `jobcaller.json` for the callers, in a new account `JOBCALLER` that imports only those four services. The agents' and the monitor's accounts get no `jobs.` subject, and the pool's, agents' and monitor's rights are unchanged. Every login's password is new on each run, as before: run `broker-config` and restart the broker and every service that uses a login.
