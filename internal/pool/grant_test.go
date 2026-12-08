@@ -125,3 +125,21 @@ func TestRefuseIfFullStillGrantsIdleAndRentsBelowTheLimit(t *testing.T) {
 		t.Fatalf("an idle pod at the limit: %+v, %d rented", idle, r.fake.Rented())
 	}
 }
+
+// Claim: only the refuse-at-once reply carries the full mark; the answer to a request that waited out its time does not.
+func TestOnlyTheRefuseAtOnceReplyIsMarkedFull(t *testing.T) {
+	r := newRig(t, testConfig)
+	a, b := r.request("a"), r.request("b")
+	if no := r.askIfFull("x"); !no.NoPod || !no.Full {
+		t.Fatalf("the full pool's refusal: %+v", no)
+	}
+	d := r.pool.Enqueue(pool.RequestIn{V: pool.ProtocolVersion, Plan: "d", Branch: "b", WaitS: 30})
+	r.clock.Advance(31 * time.Second)
+	r.pool.Tick(r.ctx)
+	late := d.Wait(r.ctx)
+	if !late.NoPod || late.Full || !strings.Contains(late.Error, "no pod within") {
+		t.Fatalf("the timed-out request: %+v", late)
+	}
+	r.release(a.Lease)
+	r.release(b.Lease)
+}
