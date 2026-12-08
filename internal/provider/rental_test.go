@@ -57,6 +57,20 @@ func TestRemovalTouchesOnlyNamesWithThePrefix(t *testing.T) {
 	}
 }
 
+// Claim: Vast.ai's pods are listed from /api/v1/instances/ (the fake answers no other list address; v0 is refused, 410)
+// and from every page of it: with five pods at two a page, the pool's four are all listed and the other's is not.
+func TestVastListReadsEveryPageOfTheV1List(t *testing.T) {
+	r, c := rental(t, "vast")
+	c.page = 2
+	c.pods = map[string]string{"701": prefix + "1", "702": prefix + "2", "704": prefix + "3", "705": prefix + "4"}
+	c.other["703"] = "x-ci-1"
+	names, err := r.List(context.Background())
+	slices.Sort(names)
+	if want := []string{prefix + "1", prefix + "2", prefix + "3", prefix + "4"}; err != nil || !slices.Equal(names, want) {
+		t.Fatalf("listed %v, want %v: %v", names, want, err)
+	}
+}
+
 // Claim: a card above max_price_per_hour (1.10 here), a price of zero, a card that is not on the allowed list, or a pod
 // that charges more than its card was listed at is never kept; the cheapest allowed card within the cap is rented. The
 // cases are those of the old landing's card_fits (inside the cap, exactly at it, a cent over). Both providers.

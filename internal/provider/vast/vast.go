@@ -18,8 +18,8 @@ import (
 	"github.com/efi0ng/agent-factory-tooling/internal/watchdog"
 )
 
-// BaseURL is Vast.ai's API.
-const BaseURL = "https://console.vast.ai/api/v0"
+// BaseURL is Vast.ai's API. The list of instances is v1 (v0 answers 410 since 2026-12-07); every other call is v0.
+const BaseURL = "https://console.vast.ai/api"
 
 // selfRemoval uses what Vast puts in the container's first process: the instance's own id and key, which reach only
 // that instance. The answer goes to the instance log: the only record of why a removal failed.
@@ -97,7 +97,7 @@ func (a *API) Offers(ctx context.Context, w provider.Want) ([]provider.Offer, er
 			Price   float64 `json:"dph_total"`
 		} `json:"offers"`
 	}
-	if _, err := a.c.Do(ctx, http.MethodGet, "/bundles/?"+url.Values{"q": {string(q)}}.Encode(), nil, &out); err != nil {
+	if _, err := a.c.Do(ctx, http.MethodGet, "/v0/bundles/?"+url.Values{"q": {string(q)}}.Encode(), nil, &out); err != nil {
 		return nil, err
 	}
 	var offers []provider.Offer
@@ -127,7 +127,7 @@ func (a *API) Create(ctx context.Context, o provider.Offer, s provider.Spec) (st
 	var out struct {
 		Contract int `json:"new_contract"`
 	}
-	if _, err := a.c.Do(ctx, http.MethodPut, "/asks/"+url.PathEscape(o.ID)+"/", body, &out); err != nil {
+	if _, err := a.c.Do(ctx, http.MethodPut, "/v0/asks/"+url.PathEscape(o.ID)+"/", body, &out); err != nil {
 		return "", err
 	}
 	if out.Contract == 0 {
@@ -138,7 +138,7 @@ func (a *API) Create(ctx context.Context, o provider.Offer, s provider.Spec) (st
 		if a.mode != ModeSSH {
 			break
 		}
-		if _, err := a.c.Do(ctx, http.MethodPost, "/instances/"+id+"/ssh/", map[string]string{"ssh_key": key}, nil); err != nil {
+		if _, err := a.c.Do(ctx, http.MethodPost, "/v0/instances/"+id+"/ssh/", map[string]string{"ssh_key": key}, nil); err != nil {
 			_ = a.Remove(context.WithoutCancel(ctx), id)
 			return "", err
 		}
@@ -159,14 +159,24 @@ type mapped struct {
 	HostPort string `json:"HostPort"`
 }
 
+// instances is every instance of the account: v1 gives at most 25 a page, and next_token asks for the next.
 func (a *API) instances(ctx context.Context) ([]instance, error) {
-	var out struct {
-		Instances []instance `json:"instances"`
+	var all []instance
+	path := "/v1/instances/"
+	for {
+		var page struct {
+			Instances []instance `json:"instances"`
+			NextToken string     `json:"next_token"`
+		}
+		if _, err := a.c.Do(ctx, http.MethodGet, path, nil, &page); err != nil {
+			return nil, err
+		}
+		all = append(all, page.Instances...)
+		if page.NextToken == "" {
+			return all, nil
+		}
+		path = "/v1/instances/?" + url.Values{"after_token": {page.NextToken}}.Encode()
 	}
-	if _, err := a.c.Do(ctx, http.MethodGet, "/instances/", nil, &out); err != nil {
-		return nil, err
-	}
-	return out.Instances, nil
 }
 
 func (a *API) Find(ctx context.Context, id string, _ provider.Offer) (*provider.Found, error) {
@@ -207,7 +217,7 @@ func (a *API) List(ctx context.Context) ([]provider.Listed, error) {
 }
 
 func (a *API) Remove(ctx context.Context, id string) error {
-	status, err := a.c.Do(ctx, http.MethodDelete, "/instances/"+url.PathEscape(id)+"/", nil, nil)
+	status, err := a.c.Do(ctx, http.MethodDelete, "/v0/instances/"+url.PathEscape(id)+"/", nil, nil)
 	if status == http.StatusNotFound {
 		return nil
 	}
