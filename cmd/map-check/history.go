@@ -41,10 +41,17 @@ func commitLog(root string, args ...string) ([]commit, error) {
 	return commits, nil
 }
 
-// trailerValues are the values of a commit message's `<key>: <value>` lines.
+// trailerValues are the values of a commit message's `<key>: <value>` lines that have one word. A line with
+// several words is prose that wrapped to start with the key, and is skipped.
 func trailerValues(message, key string) []string {
 	re := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `:[ \t]*(\S.*?)[ \t]*\r?$`)
-	return findAll(re, message)
+	values := []string{}
+	for _, value := range findAll(re, message) {
+		if len(strings.Fields(value)) == 1 {
+			values = append(values, value)
+		}
+	}
+	return values
 }
 
 // cardName is the file name of a `docs/map/<card>.md` value, ok false for any other value.
