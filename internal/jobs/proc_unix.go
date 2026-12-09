@@ -36,3 +36,14 @@ func alive(pid int) bool {
 	err := syscall.Kill(pid, 0)
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
+
+// adopt is the tree of a job an earlier run of the service started, found again by its pid. A job leads its own process
+// group (startTree), so a pid that no longer leads one has been reused by another process: it is not adopted, and
+// nothing is signalled to it.
+func adopt(pid int) (tree, bool) {
+	pgid, err := syscall.Getpgid(pid)
+	if err != nil || pgid != pid {
+		return nil, false
+	}
+	return group{pid}, true
+}

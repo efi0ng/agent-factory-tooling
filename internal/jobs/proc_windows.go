@@ -85,3 +85,7 @@ func alive(pid int) bool {
 	var code uint32
 	return windows.GetExitCodeProcess(process, &code) == nil && code == 259 // STILL_ACTIVE
 }
+
+// adopt is never possible here: a job's object kills its processes when the service lets go of it (the service ending
+// included), so a process alive under a recorded pid after a restart is another one that has the pid now.
+func adopt(pid int) (tree, bool) { return nil, false }
