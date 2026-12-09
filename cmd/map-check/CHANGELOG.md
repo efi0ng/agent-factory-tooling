@@ -1,5 +1,15 @@
 # map-check changelog
 
+## 1.7.0
+
+New `map-check message --rules FILE [--root DIR] (--file MSG | --commits REV... --branch BRANCH)`: judges commit messages against a project's rules, for a `commit-msg` hook (`--file`: the message about to be committed, with the staged changes, the checked-out branch, the author git would record and whether a merge is under way) and a `pre-push` hook (`--commits`: each listed commit from its own message, parents, author and diff; `REV...` is a `git log` revision list, for example `<sha> --not --remotes`, up to the next flag). Exit 0 clean, 1 refused, 2 could not run (a missing, unreadable or incomplete rules file, a missing map, a git failure). Each refusal prints `message: <rule>: <the line or file>` and, on the next line, `  fix: <a few words>`.
+
+The rules file is TOML and holds the project's values; every key is required and an unknown key is an error: `issue_line` (regexp the last line of an agent's message must match), `issue_key` (regexp for one issue key), `closing_words`, `completes_words` (the closing words allowed for a key other than the plan's; may be empty), `plan_branch` (regexp on the branch, group 1 the plan's key), `card_checked_paths` (path prefixes a `Card-checked:` commit may change), `audit_branch_prefix`, `agent_author` (regexp on the author's email: who the issue-line rules bind) and `exempt_subject` (regexp on the first line: messages the tools write in a fixed form, exempt from the issue-line rule).
+
+The rules: (a) `Card-checked:` and `Card-reviewed:` lines name exactly one existing card, as `docs/map/<card>.md` (a line of several words is refused here; `coupling`, `queue` and `cards` still read it as prose); (b) a commit with a `Card-checked:` line changes only `card_checked_paths`; (c) the last line matches `issue_line` (git's comment lines, trailing blank lines, CRLF and a `(cherry picked from commit ...)` line are skipped; not on an audit branch or for an exempt subject); (d) no closing word followed by an issue key, except a `completes_words` word naming a key other than the plan's; (e) no `Co-Authored-By` line; (f) `Card-reviewed:` only on a branch starting with `audit_branch_prefix`. A merge commit gets (a) and (f); an author not matching `agent_author` gets (a), (b) and (f). A merge is recognised from `git rev-parse --git-path MERGE_HEAD`, so a linked worktree works.
+
+`check`, `coupling`, `cards` and `queue` are unchanged. The `message` command reads the map's card names with the same loader as the other commands.
+
 ## 1.6.1
 
 `coupling`: a `Card-checked:` line names a card only when its value is one word. A line whose value has several words is prose (a message that wrapped so a line begins with the words) and is ignored: no error, and it covers no card. A one-word value that is no card is still an error. `Card-reviewed:` lines are read the same way.
