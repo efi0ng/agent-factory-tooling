@@ -1,5 +1,9 @@
 # review changelog
 
+## 0.7.2
+
+No behaviour change of its own: it imports the job service package, whose `stop` now also stops a job left running by an earlier run of the service.
+
 ## 0.7.1
 
 Fix: with `refuse_if_full = true` every "no pod" was final, including the timed-out round of a pool that has room and is still renting a pod, so a caller got exit 3 from an empty pool while the pool went on renting a pod nobody took. Now only a "no pod" the pool marks `full` is final at once; any other is asked again in 60 s rounds until `wait_minutes`, as without the setting. Needs a `pod-pool` that sets `full` (the release with this one): against an older pool the setting changes nothing, and the rounds run to `wait_minutes`.
