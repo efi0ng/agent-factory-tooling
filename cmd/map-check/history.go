@@ -41,6 +41,13 @@ func commitLog(root string, args ...string) ([]commit, error) {
 	return commits, nil
 }
 
+// trailerLines are the values of a commit message's `<key>: <value>` lines, whatever the value (empty, or several
+// words). The message rules read these; the tool's own readers read trailerValues.
+func trailerLines(message, key string) []string {
+	re := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `:[ \t]*(\S.*?)?[ \t]*\r?$`)
+	return findAll(re, message)
+}
+
 // trailerValues are the values of a commit message's `<key>: <value>` lines that have one word. A line with
 // several words is prose that wrapped to start with the key, and is skipped.
 func trailerValues(message, key string) []string {

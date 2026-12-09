@@ -27,7 +27,7 @@ func versionLine() string {
 	return fmt.Sprintf("map-check v%s (agent-factory-tooling %s)", Version, suiteVersion(info, ok))
 }
 
-const usage = "usage: map-check check | coupling --base REF | cards --json | queue [--count N] [--json] | lookup [--root DIR] PATH... | --version   (each takes --root DIR)"
+const usage = "usage: map-check check | coupling --base REF | cards --json | queue [--count N] [--json] | lookup [--root DIR] PATH... | message --rules FILE (--file MSG | --commits REV... --branch B) | --version   (each takes --root DIR)"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -41,6 +41,14 @@ func run(args []string, out, errs io.Writer) int {
 	if args[0] == "--version" {
 		fmt.Fprintln(out, versionLine())
 		return 0
+	}
+	if args[0] == "message" {
+		code, err := message(args[1:], out)
+		if err != nil {
+			fmt.Fprintf(errs, "map-check: %v\n", err)
+			return 2
+		}
+		return code
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(errs)
