@@ -33,7 +33,7 @@ type Manager struct {
 	live map[string]*liveJob
 }
 
-// liveJob is a job this run of the service started.
+// liveJob is a job this run of the service watches: one it started, or one an earlier run left running (adopted).
 type liveJob struct {
 	tree tree
 	stop chan struct{}
@@ -60,8 +60,9 @@ func Open(ctx context.Context, o Options) (*Manager, error) {
 // Wait returns when every job has ended and been recorded.
 func (m *Manager) Wait() { m.wg.Wait() }
 
-// reconcile closes each record that says running although its process is gone. A process still there belongs to an
-// earlier run of the service (it died without stopping its jobs): it is watched until it is gone, and cannot be stopped.
+// reconcile closes each record that says running although its process is gone, or although its pid now belongs to
+// another process. A job still there was left by an earlier run of the service (it died without stopping its jobs): it
+// is adopted, watched and stopped like one this run started.
 func (m *Manager) reconcile(ctx context.Context) error {
 	jobs, err := m.st.all(ctx)
 	if err != nil {
@@ -72,8 +73,16 @@ func (m *Manager) reconcile(ctx context.Context) error {
 			continue
 		}
 		if j.Pid > 0 && alive(j.Pid) {
-			m.wg.Add(1)
-			go m.watch(j)
+			if t, mine := adopt(j.Pid); mine {
+				lj := &liveJob{tree: t, stop: make(chan struct{})}
+				m.live[j.ID] = lj
+				m.wg.Add(1)
+				go m.superviseAdopted(j, lj)
+				continue
+			}
+			if err := m.close(ctx, j, StateUnknown, nil, "its process id belongs to another process now"); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := m.close(ctx, j, StateUnknown, nil, "its process was gone when the service started"); err != nil {
@@ -83,19 +92,44 @@ func (m *Manager) reconcile(ctx context.Context) error {
 	return nil
 }
 
-// watch closes a job of an earlier run once its process is gone.
-func (m *Manager) watch(j Job) {
+// superviseAdopted is supervise for a job of an earlier run. It has no exit code to read and no time limit to apply
+// (the limit ran in the service that started it), so it ends unknown when the process goes by itself, and stopped when
+// asked. When the service ends, the job is left running for the next run to adopt.
+func (m *Manager) superviseAdopted(job Job, lj *liveJob) {
 	defer m.wg.Done()
-	tick := time.NewTicker(2 * time.Second)
-	defer tick.Stop()
-	for alive(j.Pid) {
-		select {
-		case <-tick.C:
-		case <-m.ctx.Done():
-			return
+	done := make(chan error, 1)
+	quit := make(chan struct{}) // not the service's context: a stop in progress still waits for the process to go
+	defer close(quit)
+	go func() {
+		tick := time.NewTicker(200 * time.Millisecond)
+		defer tick.Stop()
+		for alive(job.Pid) {
+			select {
+			case <-tick.C:
+			case <-quit:
+				return
+			}
 		}
+		done <- nil
+	}()
+	select {
+	case <-done:
+		_ = lj.tree.kill() // what it left behind goes with it, as for a job this run started
+		m.forget(job.ID)
+		m.record(job, StateUnknown, nil, "its process ended after the service that started it had gone")
+	case <-lj.stop:
+		m.terminate(lj, done)
+		_ = lj.tree.kill()
+		m.forget(job.ID)
+		m.record(job, StateStopped, nil, "stopped")
+	case <-m.ctx.Done():
 	}
-	m.record(j, StateUnknown, nil, "its process ended after the service that started it had gone")
+}
+
+func (m *Manager) forget(id string) {
+	m.mu.Lock()
+	delete(m.live, id)
+	m.mu.Unlock()
 }
 
 func (m *Manager) close(ctx context.Context, j Job, state string, code *int, why string) error {
@@ -190,9 +224,7 @@ func (m *Manager) supervise(job Job, kind Kind, lj *liveJob, cmd *exec.Cmd) {
 	}
 	// Whatever the job left running goes with it: an orphan could keep a paid pod.
 	_ = lj.tree.kill()
-	m.mu.Lock()
-	delete(m.live, job.ID)
-	m.mu.Unlock()
+	m.forget(job.ID)
 
 	var code *int
 	if state == StateEnded {
@@ -259,7 +291,9 @@ func (m *Manager) List(ctx context.Context) Reply {
 }
 
 // Stop interrupts one job, or every running one when id is empty, and returns at once: each is killed after the grace
-// time if it has not ended, and its record then says stopped. A job already ended is returned as it is.
+// time if it has not ended, and its record then says stopped. A job already ended is returned as it is. A job left
+// running by an earlier run of the service is stopped the same way. With no id the reply lists the jobs still running
+// when the interrupt has been sent, so a job that ends at once is not in it; a caller that needs the list lists first.
 func (m *Manager) Stop(ctx context.Context, id string) Reply {
 	if id == "" {
 		m.mu.Lock()
@@ -290,10 +324,9 @@ func (m *Manager) Stop(ctx context.Context, id string) Reply {
 	m.mu.Lock()
 	lj := m.live[id]
 	m.mu.Unlock()
-	if lj == nil {
-		return refuse("the job was started by an earlier run of the service and cannot be stopped from this one")
+	if lj != nil { // nil: it has just ended, and its record is being written
+		lj.requestStop()
 	}
-	lj.requestStop()
 	return Reply{V: ProtocolVersion, OK: true, Job: &j}
 }
 

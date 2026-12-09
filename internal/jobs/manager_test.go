@@ -168,3 +168,35 @@ func TestAJobWhoseProcessIsGoneAtServiceStartIsClosed(t *testing.T) {
 		t.Errorf("a job whose process is gone: %+v", reply.Job)
 	}
 }
+
+// Claim: stop with no id interrupts every running job: each ends stopped (by the stop, not the time limit), and each one's
+// children go with it. The reply lists the jobs still running after the interrupt, so a job that ends at once is absent;
+// the ended ones are read with get.
+func TestStopWithNoIDStopsEveryRunningJob(t *testing.T) {
+	dir := t.TempDir()
+	r := newRig(t, 1, map[string]jobs.Kind{"tree": kind(120, nil, "tree", filepath.Join(dir, "a")),
+		"beat": kind(120, nil, "beat", filepath.Join(dir, "b"))})
+	r.start("a", "tree")
+	r.start("b", "beat")
+	for _, f := range []string{"a", "a.child", "b"} {
+		grows(t, filepath.Join(dir, f))
+	}
+	began := time.Now()
+	reply := r.m.Stop(context.Background(), "")
+	if !reply.OK || reply.Job != nil {
+		t.Fatalf("stop: %+v", reply)
+	}
+	for _, id := range []string{"a", "b"} {
+		if done := r.await(id); done.State != jobs.StateStopped {
+			t.Errorf("job %s: state %s, want stopped", id, done.State)
+		}
+	}
+	if took := time.Since(began); took > 10*time.Second {
+		t.Errorf("stop took %v: the jobs ended at their limit, not by the stop", took)
+	}
+	for _, f := range []string{"a", "a.child", "b"} {
+		if !stays(filepath.Join(dir, f)) {
+			t.Errorf("%s still runs", f)
+		}
+	}
+}
