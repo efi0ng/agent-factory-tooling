@@ -39,6 +39,8 @@ func newWorkspace(t *testing.T, branch, email string) workspace {
 	git(t, root, "checkout", "-q", "-b", branch)
 	rules := filepath.Join(t.TempDir(), "commit-rules.toml")
 	write(t, filepath.Dir(rules), filepath.Base(rules), testRules)
+	t.Setenv("GIT_AUTHOR_NAME", "Robot") // CI has no identity of its own
+	t.Setenv("GIT_COMMITTER_NAME", "Robot")
 	t.Setenv("GIT_AUTHOR_EMAIL", email)
 	t.Setenv("GIT_COMMITTER_EMAIL", email)
 	return workspace{t, root, rules}
