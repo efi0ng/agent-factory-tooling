@@ -14,6 +14,7 @@ cistore presign put|get KEY --ttl DURATION [--sha256 HEX] [--md5 BASE64]
 cistore wait KEY --timeout SECONDS
 cistore serve
 cistore token --kind KIND --job ID --out FILE [--ttl DURATION]
+cistore report FILE
 cistore end
 ```
 
@@ -43,6 +44,8 @@ driver_credentials = "PATH/driver.json"    # the login `token` uses (drivers: th
 issuer_seed_file = "PATH/cistore-issuer.seed"  # the auth callout's issuer key, also from broker-config
 folder_prefix    = "FOLDER"                    # a job writes under FOLDER/<kind>/<id>/
 kinds            = ["KIND_A", "KIND_B"]        # the job kinds served; any other is refused
+report_kinds     = ["KIND_C"]                  # optional: kinds that only report; their tokens hold no folder and get no upload link
+token_key_file   = "PATH/cistore-token.key"    # optional: where the token-signing key rests (made, mode 0600, when missing)
 pod_tag          = "tag:POD_TAG"               # the Tailscale tag of the one key each job gets
 tailscale_api    = "https://api.tailscale.com" # optional
 client_id        = "NAME_OF_THE_OAUTH_ID_KEY"     # secrets keys of the OAuth client that may mint keys for the pod tag only
@@ -88,8 +91,9 @@ values; lines end at CR, CRLF or LF only. A line outside the format is refused b
   prints `stored SHA256`.
 
 * `serve`: the job broker, run beside the nats-server `pod-pool broker-config` configures, as the bucket's only holder of
-  the key on that side. It makes an Ed25519 key at start (state is in memory only; a restart ends every token) and
-  answers on the broker:
+  the key on that side. Its Ed25519 token-signing key rests in `token_key_file` (made with mode 0600 when missing), so a restart keeps every live
+  token good; with no `token_key_file` it is new at each start and a restart ends every token. The other state (issued
+  ids, the last written events, the reports) is in memory only. It answers on the broker:
   * `cistore.token.request` (drivers only), `{"kind","job","ttl_s"}`: replies `{"ok":true,"token","ts_auth_key"}`. The
     token holds the job id, the kind, the write folder and an expiry of at most 12 h (the default). The key is a
     single-use, ephemeral, pre-approved Tailscale auth key for `pod_tag`, expiring with the token. Refused: an id outside
@@ -109,6 +113,14 @@ values; lines end at CR, CRLF or LF only. A line outside the format is refused b
     with a percent-decode.
   * `cistore.lookup` (drivers only), `{"key"}`: replies the last event relayed for that key, `{"ok":true,"sha256","size"}`, or
     `{"ok":false,"error":"none"}`. Serve keeps them in memory for 12 h; a restart loses them (its tokens die too).
+  * `cistore.job.<id>.report`, a report (below): kept as the job's last report. The job is the id in the subject, never a
+    field of the body. Every job token may publish it (it is within `cistore.job.<id>.>`); a token of a `report_kinds` kind
+    (its claims hold no folder) is granted exactly `cistore.job.<id>.report` to publish, so the broker refuses its `link` and
+    `written` requests, and `serve` would refuse them too. Replies `{"ok":true}`, or a refusal when the report is not an object with `"v":1` and a `kind`, or is over 8 KB; a
+    refused report leaves the last good one in place. This rests on the broker's grant, not on serve's list of issued
+    tokens, which a restart empties.
+  * `cistore.reports` (the monitor login only), `{"v":1}`: replies `{"ok":true,"reports":[{"job","kind","received_s","report"}]}`,
+    the last report of each job received in the past 12 h, `received_s` seconds ago, `report` the object as sent.
   Replies carry a one-line reason when refused. `serve` logs the reasons, never a token, a key or a link.
 * `token`: connects with the driver login, asks `serve` (10 s in all) and writes `{"token","ts_auth_key","broker"}` to
   `--out` with mode 0600 (`broker` is `[broker] url`, which the job must reach over the tailnet). The values go nowhere else: not stdout, not stderr. `--ttl` defaults to the 12 h maximum.
@@ -129,6 +141,19 @@ the session, so tests that run as another user cannot use it. The folder holding
 `cistore end` is the job's last call: it ends the session, which removes the socket, the tailnet state and the job file. The
 token's expiry is the hard stop (the session ends itself). A session that could not come up leaves the job file, so the next
 call tries again. Limits: joining the tailnet and connecting 60 s, an upload 120 s; a failure is one line and exit 1.
+
+`cistore report FILE` sends FILE through the same session as one report. FILE is one JSON object of at most 8 KB; anything
+else is refused before a session starts. Send it about every `every_s` seconds. The envelope, the same for every sender:
+
+```json
+{"v":1,"kind":"dev","every_s":60,"body":{}}
+```
+
+`v` is the version (1), `kind` says what `body` holds, `every_s` is how often the sender reports (a reader treats a report
+older than a few times that as lost). `cistore` reads `v` and `kind` only and passes the whole object on unread. Every job session keeps reconnecting after a refused login (a broker restart takes `serve`, which approves logins, down for
+some seconds). A session of a report-only job also keeps retrying when its first connection fails: its Tailscale key is
+spent by the first join, so a session that ended then could not start again. A session ends on `cistore end` or at its
+token's expiry, never for being idle.
 
 Time limits: an upload and any other single call 120 s, a download 15 minutes.
 

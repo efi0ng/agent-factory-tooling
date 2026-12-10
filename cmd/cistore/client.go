@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -84,6 +86,36 @@ func (a *app) putViaSession(jobPath, key, file string) error {
 		return err
 	}
 	return a.callSession(jobPath, sessionRequest{Op: "put", Key: key, File: abs})
+}
+
+// report sends the job's report through its session (client mode only). The file is read here, so a refusal costs no
+// session start and no tailnet join.
+func (a *app) report(args []string) error {
+	fs, _ := newFlags("report")
+	pos, err := parse(fs, args, 1, 0)
+	if err != nil {
+		return err
+	}
+	job := a.jobFileOf()
+	if job == "" {
+		return usageErr("report: needs a job's session (CISTORE_JOB_FILE names the job file)")
+	}
+	f, err := os.Open(pos[0])
+	if err != nil {
+		return errors.New("report: cannot read " + pos[0])
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, reportMax+1))
+	if err != nil {
+		return errors.New("report: cannot read " + pos[0])
+	}
+	if _, why := checkReport(data); why != "" {
+		return errors.New("report: " + why)
+	}
+	if err := a.callSession(job, sessionRequest{Op: "report", Report: data}); err != nil {
+		return fmt.Errorf("report: %w", err)
+	}
+	return nil
 }
 
 func (a *app) session(args []string) error {

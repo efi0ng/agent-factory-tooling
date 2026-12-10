@@ -114,7 +114,10 @@ type env struct {
 	errs    *syncBuffer
 	config  string
 	secrets string
+	broker  string // the folder of broker-config's files
+	dir     string
 	driver  *nats.Conn
+	stop    func() // ends the running serve
 }
 
 func newEnv(t *testing.T) *env {
@@ -123,7 +126,7 @@ func newEnv(t *testing.T) *env {
 	if err := brokerconf.Write(broker, pool.Broker{Listen: "127.0.0.1:-1", StoreDir: filepath.Join(dir, "js")}, nil); err != nil {
 		t.Fatal(err)
 	}
-	e := &env{t: t, s3: newFakeS3(t), ts: newFakeTailscale(t), clock: &testClock{}, errs: &syncBuffer{}}
+	e := &env{t: t, dir: dir, broker: broker, s3: newFakeS3(t), ts: newFakeTailscale(t), clock: &testClock{}, errs: &syncBuffer{}}
 	e.srv = pooltest.Server(t, filepath.Join(broker, brokerconf.ConfigFile))
 	slash := filepath.ToSlash
 	e.config = filepath.Join(dir, "cistore.toml")
@@ -140,40 +143,51 @@ driver_credentials = %q
 issuer_seed_file = %q
 folder_prefix = "ci-logs"
 kinds = ["runs", "scheduled"]
+report_kinds = ["dev"]
+token_key_file = %q
 pod_tag = %q
 tailscale_api = %q
 client_id = "TS_ID"
 client_secret = "TS_SECRET"
 `, e.srv.ClientURL(), slash(filepath.Join(broker, brokerconf.ServeCred)), slash(filepath.Join(broker, brokerconf.DriverCred)),
-		slash(filepath.Join(broker, brokerconf.IssuerSeedFile)), testPodTag, e.ts.URL))
+		slash(filepath.Join(broker, brokerconf.IssuerSeedFile)), slash(filepath.Join(dir, "token.key")), testPodTag, e.ts.URL))
 	secrets := filepath.Join(dir, "secrets.env")
 	e.secrets = secrets
 	write(t, secrets, fmt.Sprintf("EP=%s\nBK=bkt\nKID=%s\nSEC=%s\nTS_ID=ts-client-id\nTS_SECRET=ts-client-secret\n", e.s3.URL, testKeyID, testSecret))
 
-	ready := make(chan struct{})
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	a := &app{out: &syncBuffer{}, errs: e.errs, home: dir, now: e.clock.Now, ready: func() { close(ready) }}
-	go func() { done <- a.serveUntil(ctx, []string{"--config", e.config, "--secrets-file", secrets}) }()
-	t.Cleanup(func() {
-		cancel()
-		if err := <-done; err != nil {
-			t.Errorf("serve ended with %v", err)
-		}
-	})
-	select {
-	case <-ready:
-	case err := <-done:
-		t.Fatalf("serve did not start: %v", err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("serve did not start")
-	}
+	e.startServe()
+	t.Cleanup(func() { e.stop() })
 	creds, err := brokerconf.LoadCredentials(filepath.Join(broker, brokerconf.DriverCred))
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.driver = pooltest.Connect(t, e.srv, nats.UserInfo(creds.User, creds.Password))
 	return e
+}
+
+// startServe runs `cistore serve` on the env's config; e.stop ends it.
+func (e *env) startServe() {
+	ready := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	a := &app{out: &syncBuffer{}, errs: e.errs, home: e.dir, now: e.clock.Now, ready: func() { close(ready) }}
+	go func() { done <- a.serveUntil(ctx, []string{"--config", e.config, "--secrets-file", e.secrets}) }()
+	var once sync.Once
+	e.stop = func() {
+		once.Do(func() {
+			cancel()
+			if err := <-done; err != nil {
+				e.t.Errorf("serve ended with %v", err)
+			}
+		})
+	}
+	select {
+	case <-ready:
+	case err := <-done:
+		e.t.Fatalf("serve did not start: %v", err)
+	case <-time.After(5 * time.Second):
+		e.t.Fatal("serve did not start")
+	}
 }
 
 // ask sends a request on subject and returns serve's reply.
