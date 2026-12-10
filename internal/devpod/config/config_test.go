@@ -16,7 +16,7 @@ work_user = "agent"
 wait_minutes = 10
 idle_minutes = 30
 repos = ["/home/agent/work/main"]
-idle_ignore = ["bash", "sshd"]
+idle_ignore = ["bash", "sshd", "tmux:"]
 setup_seconds = 600
 update_seconds = 300
 [commands]

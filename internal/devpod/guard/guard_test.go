@@ -27,6 +27,7 @@ func gitEnv(t *testing.T) {
 	if err := os.WriteFile(empty, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("HOME", filepath.ToSlash(t.TempDir())) // the look also searches the home: an empty one, not the developer's
 	for k, v := range map[string]string{"GIT_CONFIG_GLOBAL": empty, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
 		"GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"} {
 		t.Setenv(k, v)
@@ -56,8 +57,12 @@ func commit(t *testing.T, dir, file string) {
 func clone(t *testing.T) string {
 	t.Helper()
 	gitEnv(t)
-	root := t.TempDir()
-	origin, work := filepath.ToSlash(filepath.Join(root, "origin.git")), filepath.ToSlash(filepath.Join(root, "work"))
+	return cloneIn(t, t.TempDir(), "work")
+}
+
+func cloneIn(t *testing.T, root, name string) string {
+	t.Helper()
+	origin, work := filepath.ToSlash(filepath.Join(root, name+"-origin.git")), filepath.ToSlash(filepath.Join(root, name))
 	git(t, root, "init", "-q", "--bare", "-b", "main", origin)
 	git(t, root, "clone", "-q", origin, work)
 	commit(t, work, "first")
@@ -119,6 +124,22 @@ func TestTheLookNamesEveryKindOfUnpushedWorkAndAFailedLookCountsAsUnpushed(t *te
 			}
 		})
 	}
+	t.Run("a worktree whose folder was deleted counts by its recorded head only", func(t *testing.T) {
+		work := clone(t)
+		gone := filepath.ToSlash(filepath.Join(filepath.Dir(work), "gone-tree"))
+		git(t, work, "worktree", "add", "-q", "--detach", gone)
+		os.RemoveAll(gone)
+		if rc, out := look(t, work); rc != 0 {
+			t.Fatalf("a pushed head with its folder gone: exit %d: %s", rc, out)
+		}
+		lost := filepath.ToSlash(filepath.Join(filepath.Dir(work), "lost-tree"))
+		git(t, work, "worktree", "add", "-q", "--detach", lost)
+		commit(t, lost, "lost")
+		os.RemoveAll(lost)
+		if rc, out := look(t, work); rc != 1 || !strings.Contains(out, "lost-tree: detached head (folder gone) with 1 commit(s)") {
+			t.Fatalf("a lost commit with its folder gone: exit %d: %s", rc, out)
+		}
+	})
 	t.Run("a pushed branch is safe", func(t *testing.T) {
 		work := clone(t)
 		git(t, work, "switch", "-q", "-c", "feature")
@@ -149,6 +170,31 @@ func TestTheLookNamesEveryKindOfUnpushedWorkAndAFailedLookCountsAsUnpushed(t *te
 	})
 }
 
+// Claim 1 (work lost): a repository the session cloned that the project does not list is looked at too, wherever it is
+// under the home; hidden folders directly under the home and node_modules are not searched.
+func TestTheLookFindsUnlistedRepositoriesUnderTheHomeButNotInHiddenFoldersOrNodeModules(t *testing.T) {
+	listed := clone(t)
+	home := filepath.ToSlash(t.TempDir())
+	t.Setenv("HOME", home)
+	for _, skipped := range []string{".cache/tool", "project/node_modules/dep"} {
+		os.MkdirAll(filepath.Join(home, filepath.FromSlash(skipped)), 0o700)
+		repo := cloneIn(t, filepath.Join(home, filepath.FromSlash(skipped)), "r")
+		commit(t, repo, "lost")
+	}
+	if rc, out := look(t, listed); rc != 0 {
+		t.Fatalf("repositories in a hidden folder and in node_modules were looked at: exit %d: %s", rc, out)
+	}
+	second := cloneIn(t, home, "second")
+	commit(t, second, "lost")
+	if rc, out := look(t, listed); rc != 1 || !strings.Contains(out, "/second: branch main has 1 commit(s)") {
+		t.Fatalf("an unlisted repository under the home: exit %d: %s", rc, out)
+	}
+	git(t, second, "push", "-q", "origin", "main")
+	if rc, out := look(t, listed, second); rc != 0 { // listed and found: looked at once, and now clean
+		t.Fatalf("exit %d: %s", rc, out)
+	}
+}
+
 // drive runs the guard's steps on a clock and a process list the test moves by hand; it prints "kept" or "cleared" for
 // the lease marker after each step.
 func drive(t *testing.T, repo string, steps string) string {
@@ -169,6 +215,8 @@ last_busy=0
 echo 99999999999 >"$MARKER"
 proc 1 bash S 1000   # the session's own shell: ignored
 proc 2 sleep S 0     # another user's program: not the work user's
+stat() { printf '%s (%s) S 1 1 1 0 -1 0 0 0 0 0 0 0 %s %s 20 0 1 0\n' "$1" "$2" "$3" "$4" >"$PROC_DIR/$1/stat"; }
+stat 1 "(a b) c" 0 0 # the name field holds spaces and brackets
 ` + steps
 	cmd := exec.Command(tool(t, "sh"), "-c", script)
 	cmd.Env = append(os.Environ(), "GUARD_SOURCED=1", "DIR="+dir, "PROC_DIR="+dir+"/proc", "WORK_UID=1000", "WORK_USER=agent", "IDLE_S=1800",
@@ -197,6 +245,16 @@ proc 3 node S 1000; step 1000   # work: the clock restarts at 1000
 rm -r "$PROC_DIR/3"; proc 4 node Z 1000; step 2000   # a zombie is not running
 step 2799; step 2800`)
 		if want := "0 kept\n1000 kept\n2000 kept\n2799 kept\n2800 cleared"; got != want {
+			t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+		}
+	})
+	t.Run("commands that only ever ran between looks restart the clock", func(t *testing.T) {
+		// the ignored shell's finished children used CPU between two looks; a new ignored process, and one that went, are no rise
+		got := drive(t, work, `step 0
+stat 1 "(a b) c" 0 7; step 1000
+rm -r "$PROC_DIR/1"; proc 6 sshd S 1000; stat 6 sshd 500 500; step 1200
+step 2799; step 2800`)
+		if want := "0 kept\n1000 kept\n1200 kept\n2799 kept\n2800 cleared"; got != want {
 			t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 		}
 	})

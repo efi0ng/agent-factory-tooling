@@ -17,9 +17,22 @@ nap() { sleep "$1"; }
 # as_work COMMAND...: the command as the work user, with that user's home.
 as_work() { __AS_WORK__; }
 
+# children_cpu STAT-FILE: the CPU ticks the process's finished children used (cutime + cstime). The name field of
+# /proc/PID/stat can hold spaces and brackets, so everything up to its last ")" is dropped first; the fields left start at
+# the state.
+children_cpu() {
+  line=$(cat "$1" 2>/dev/null) || return 1
+  set -- ${line##*) }
+  [ -n "${15}" ] || return 1
+  echo $((${14} + ${15}))
+}
+
 # work_active: a program of the work user runs. The process list is /proc, which every container has; a zombie is not
-# running; the names are the kernel's (at most 15 characters).
+# running; the names are the kernel's (at most 15 characters). A program on the ignore list is no work by itself, but a
+# command it ran and waited for since the last look is: the CPU its finished children used has risen. A process that is
+# new or gone is not a rise.
 work_active() {
+  busy=1 cpu_now=
   for status in "$PROC_DIR"/[0-9]*/status; do
     [ -r "$status" ] || continue
     name= state= uid=
@@ -28,10 +41,20 @@ work_active() {
     done <"$status"
     [ "$uid" = "$WORK_UID" ] || continue
     case $state in Z*) continue ;; esac
-    case " $IGNORE " in *" $name "*) continue ;; esac
-    return 0
+    case " $IGNORE " in
+      *" $name "*)
+        pid=${status%/status}; pid=${pid##*/}
+        ticks=$(children_cpu "${status%status}stat") || continue
+        cpu_now="$cpu_now$pid $ticks
+"
+        before=$(printf '%s' "$cpu_before" | sed -n "s/^$pid //p")
+        if [ -n "$before" ] && [ "$ticks" -gt "$before" ]; then busy=0; fi
+        ;;
+      *) busy=0 ;;
+    esac
   done
-  return 1
+  cpu_before=$cpu_now
+  return $busy
 }
 
 # look: exit 0 only when nothing is unpushed. Any other: unpushed work, or a look that failed or ran out of time.
@@ -46,6 +69,7 @@ guard_step() {
 
 main() {
   last_busy=$(now)
+  cpu_before=
   cleared=
   while [ -z "$cleared" ]; do
     guard_step

@@ -46,8 +46,39 @@ look_repo() {
     n=$(unseen "$repo" "refs/heads/$branch") || { note "$repo: git could not read branch $branch"; continue; }
     [ "$n" = 0 ] || note "$repo: branch $branch has $n commit(s) on no remote branch"
   done
-  for tree in $(printf '%s\n' "$trees" | sed -n 's/^worktree //p'); do look_tree "$tree"; done
+  tree= head= detached=0 prunable=0 bare=0
+  for line in $trees; do
+    case $line in
+      "worktree "*) look_worktree; tree=${line#worktree } head= detached=0 prunable=0 bare=0 ;;
+      "HEAD "*) head=${line#HEAD } ;;
+      detached) detached=1 ;;
+      bare) bare=1 ;;
+      prunable*) prunable=1 ;;
+    esac
+  done
+  look_worktree
 }
 
+# look_worktree: the one worktree collected so far (tree, head, detached, prunable, bare). A worktree whose folder is gone
+# (git calls it prunable) has no status to read: only its recorded head counts, when it is a detached one (a branch's
+# commits are counted with the branches).
+look_worktree() {
+  [ -n "$tree" ] && [ "$bare" = 0 ] || return 0
+  if [ "$prunable" = 0 ]; then look_tree "$tree"; return; fi
+  [ "$detached" = 1 ] || return 0
+  n=$(unseen "$repo" "$head") || { note "$tree: git could not read the recorded head"; return; }
+  [ "$n" = 0 ] || note "$tree: detached head (folder gone) with $n commit(s) on no remote branch"
+}
+
+# Every repository the caller names, then every other one under the home of whoever runs this (a session may clone more):
+# not inside a hidden folder directly under the home (caches, harness state) or a node_modules.
 for repo in "$@"; do look_repo "$repo"; done
+if [ -n "$HOME" ] && [ -d "$HOME" ]; then
+  for git_dir in $(find "$HOME" \( -path "$HOME/.*" -o -name node_modules \) -prune -o -type d -name .git -print -prune 2>/dev/null); do
+    found_repo=${git_dir%/.git}
+    listed=0
+    for repo in "$@"; do [ "${repo%/}" = "$found_repo" ] && listed=1; done
+    [ "$listed" = 1 ] || look_repo "$found_repo"
+  done
+fi
 [ "$found" = 0 ]

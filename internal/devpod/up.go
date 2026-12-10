@@ -115,7 +115,7 @@ func (b *bringing) prepare(ctx context.Context) error {
 	steps := []struct {
 		name string
 		run  func(context.Context) error
-	}{{"confirm", b.confirm}, {"login", b.login}, {"keys", b.keysStage}, {"secrets", b.secrets}, {"set-up", b.setup}, {"update", b.update}, {"guard", b.guard}, {"record", b.record}}
+	}{{"login", b.login}, {"keys", b.keysStage}, {"secrets", b.secrets}, {"set-up", b.setup}, {"update", b.update}, {"guard", b.guard}, {"confirm", b.confirm}, {"record", b.record}}
 	for _, s := range steps {
 		b.stage = s.name
 		if err := s.run(ctx); err != nil {
@@ -143,8 +143,12 @@ func orDefault(s, other string) string {
 	return s
 }
 
-// confirm sends the one renew that extends a dev lease from its first period to the cap.
+// confirm sends the one renew that extends a dev lease from its first period to the cap. It comes last, once the guard
+// runs: an `up` that dies without a chance to release leaves a lease nobody confirmed, which ends after the first period
+// and takes the pod with it.
 func (b *bringing) confirm(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
 	r, err := b.d.Agent.Renew(ctx, pool.LeaseIn{V: pool.ProtocolVersion, Lease: b.grant.Lease})
 	switch {
 	case err != nil:
@@ -236,7 +240,8 @@ func (b *bringing) secrets(ctx context.Context) error {
 	for _, s := range b.q.Secrets {
 		file, user := podssh.Quote(s.File), podssh.Quote(b.c.WorkUser)
 		folder := podssh.Quote(path.Dir(s.File))
-		if _, err := b.root(ctx, "[ -d "+folder+" ] || { mkdir -p "+folder+" && chown "+user+" "+folder+" && chmod 700 "+folder+"; }", nil); err != nil {
+		// made by the work user, so every folder it creates is the work user's
+		if _, err := b.root(ctx, podssh.AsUser(b.c.WorkUser, "sh -c "+podssh.Quote("[ -d "+folder+" ] || { mkdir -p "+folder+" && chmod 700 "+folder+"; }")), nil); err != nil {
 			return b.fail("the folder of a secret file could not be made (%v)", err)
 		}
 		if err := pod.Upload(ctx, s.File, []byte(s.Value+"\n")); err != nil {

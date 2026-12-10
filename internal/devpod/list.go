@@ -29,7 +29,9 @@ type Row struct {
 // List is the pool's dev pods, each asked on the pod whether it works and holds unpushed work; one that does not answer
 // is left unsaid ("can't tell"), not failed.
 func List(ctx context.Context, d Deps, c config.Config) ([]Row, error) {
-	list, err := d.Monitor.List(ctx, pool.ListIn{V: pool.ProtocolVersion})
+	lctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	list, err := d.Monitor.List(lctx, pool.ListIn{V: pool.ProtocolVersion})
 	if err == nil && list.Error != "" {
 		err = errors.New(list.Error)
 	}

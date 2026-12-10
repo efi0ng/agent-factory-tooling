@@ -56,7 +56,7 @@ type Pool struct {
 
 var (
 	nameRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-	progRe = regexp.MustCompile(`^[A-Za-z0-9._+-]+$`)
+	progRe = regexp.MustCompile(`^[A-Za-z0-9._+:-]+$`)
 	envRe  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	pathRe = regexp.MustCompile(`^/[A-Za-z0-9._/-]+$`)
 )

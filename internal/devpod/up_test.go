@@ -31,6 +31,11 @@ func TestASecretIsNeverInACommandAMessageOrAFailedSetUpsOutput(t *testing.T) {
 			t.Errorf("the secret reached %q", c.command)
 		}
 	}
+	if len(r.pod.with(func(c call) bool {
+		return strings.HasPrefix(c.command, "setpriv --reuid=agent") && strings.Contains(c.command, "mkdir -p")
+	})) != 1 {
+		t.Error("the secret file's folders are not made as the work user")
+	}
 	if uploaded != 1 || !has(r.pod.calls, devpod.AsPool, "chown 'agent' '"+guardedFile+"' && chmod 600") {
 		t.Errorf("the file was uploaded %d times, or not handed to the work user", uploaded)
 	}
@@ -119,15 +124,13 @@ func failOn(substr string, rc int, err error) func(call) (int, string, error) {
 	}
 }
 
-// A good `up`: a CPU dev pod is asked for, the lease is confirmed once before anything runs on the pod, the caller's key
+// A good `up`: a CPU dev pod is asked for, the lease is confirmed once after the guard runs, the caller's key
 // reaches root and the work user, the update runs only with --latest, the guard is started and the pod is recorded.
 func TestUpConfirmsTheLeaseOnceAndPutsTheCallersKeyOnRootAndTheWorkUser(t *testing.T) {
 	r := newRig()
-	seenRenews := -1
+	renewedBefore := 0 // renews seen by any command on the pod: the lease is confirmed after the guard is running
 	r.pod.on = func(c call) (int, string, error) {
-		if seenRenews < 0 {
-			seenRenews = r.pool.renews
-		}
+		renewedBefore += r.pool.renews
 		return 0, "", nil
 	}
 	up, err := devpod.Bring(context.Background(), r.deps(), r.cfg, devpod.UpRequest{Plan: "p1", Harness: "claude", Latest: true, PublicKey: callerKey, Secrets: []devpod.Secret{{File: guardedFile, Value: guardedText}}})
@@ -138,8 +141,8 @@ func TestUpConfirmsTheLeaseOnceAndPutsTheCallersKeyOnRootAndTheWorkUser(t *testi
 	if in.Kind != pool.KindDev || !in.CPU || !in.RefuseIfFull || in.Plan != "p1" {
 		t.Errorf("the request is %+v", in)
 	}
-	if r.pool.renews != 1 || seenRenews != 1 {
-		t.Errorf("renews: %d in all, %d before the first command on the pod", r.pool.renews, seenRenews)
+	if r.pool.renews != 1 || renewedBefore != 0 {
+		t.Errorf("renews: %d in all, %d seen by commands on the pod (the one renew comes after the guard starts)", r.pool.renews, renewedBefore)
 	}
 	keys := r.pod.with(func(c call) bool { return strings.Contains(c.command, "authorized_keys") })
 	if len(keys) != 1 || keys[0].role != devpod.AsPool || string(keys[0].stdin) != callerKey+"\n" || !strings.Contains(keys[0].command, "/root") || !strings.Contains(keys[0].command, "getent passwd") {
