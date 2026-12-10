@@ -1,6 +1,7 @@
 // Package guard is what a dev pod holds beside the pool's watchdog: the idle guard, which clears the pod's lease marker
-// when the session has gone idle with nothing unpushed, and the look at unpushed work that the guard, `drop` and `list`
-// all run. Both are POSIX shell scripts, so a container with no systemd and no ps runs them.
+// when the session has gone idle with nothing unpushed and reports the pod's state, the look at unpushed work that the
+// guard, `drop` and `list` all run, and the script that builds the report. All are POSIX shell scripts (the report's JSON
+// is made by jq), so a container with no systemd and no ps runs them.
 package guard
 
 import (
@@ -18,8 +19,12 @@ const (
 	Dir        = watchdog.Dir
 	GuardPath  = Dir + "/dev-guard.sh"
 	LookPath   = Dir + "/look.sh"
+	ReportPath = Dir + "/report.sh"
 	LogPath    = Dir + "/guard.log"
 	MarkerPath = Dir + "/lease"
+	// ReportDir is root's alone (mode 700): the job token is in it, and what the guard keeps for its reports.
+	ReportDir = Dir + "/dev-report"
+	JobFile   = ReportDir + "/job"
 )
 
 //go:embed guard.sh
@@ -27,6 +32,9 @@ var guardScript string
 
 //go:embed look.sh
 var lookScript string
+
+//go:embed report.sh
+var reportScript string
 
 // lookName is the look's name on its command line, by which the guard knows it and its children.
 const lookName = "dev-pod-unpushed-look"
@@ -39,6 +47,9 @@ func GuardScript() string {
 // LookScript is the look at unpushed work.
 func LookScript() string { return lookScript }
 
+// ReportScript builds the guard's report.
+func ReportScript() string { return reportScript }
+
 // Settings are the project's: how long idle, whose programs count, which repositories the look reads and which program
 // names are no work.
 type Settings struct {
@@ -48,12 +59,15 @@ type Settings struct {
 	Ignore   []string
 	// IgnoreChildren are those of Ignore whose finished children are no work either.
 	IgnoreChildren []string
+	// Cistore is cistore's path on the pod, "" for a pod that does not report; Status is the project's status command.
+	Cistore, Status string
 }
 
 // InstallCommand starts the installed guard, detached.
 func (s Settings) InstallCommand() string {
-	env := fmt.Sprintf("IDLE_S=%d WORK_USER=%s REPOS=%s IGNORE=%s IGNORE_CHILDREN=%s", int(s.Idle.Seconds()), podssh.Quote(s.WorkUser),
-		podssh.Quote(strings.Join(s.Repos, " ")), podssh.Quote(strings.Join(s.Ignore, " ")), podssh.Quote(strings.Join(s.IgnoreChildren, " ")))
+	env := fmt.Sprintf("IDLE_S=%d WORK_USER=%s REPOS=%s IGNORE=%s IGNORE_CHILDREN=%s CISTORE=%s STATUS=%s", int(s.Idle.Seconds()), podssh.Quote(s.WorkUser),
+		podssh.Quote(strings.Join(s.Repos, " ")), podssh.Quote(strings.Join(s.Ignore, " ")), podssh.Quote(strings.Join(s.IgnoreChildren, " ")),
+		podssh.Quote(s.Cistore), podssh.Quote(s.Status))
 	return fmt.Sprintf("(env %s setsid nohup sh %s >%s 2>&1 </dev/null &)", env, GuardPath, LogPath)
 }
 
