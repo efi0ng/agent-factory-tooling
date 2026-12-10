@@ -1,5 +1,9 @@
 # review changelog
 
+## 0.7.3
+
+Nothing changes for this tool: it shares the pod pool package, which changed for pod-pool.
+
 ## 0.7.2
 
 No behaviour change of its own: it imports the job service package, whose `stop` now also stops a job left running by an earlier run of the service.

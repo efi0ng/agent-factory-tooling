@@ -1,5 +1,9 @@
 # job-runner changelog
 
+## 0.1.3
+
+Nothing changes for this tool: it shares the pod pool package, which changed for pod-pool.
+
 ## 0.1.2
 
 A job still running after a restart of the service is now stopped like any other: `stop ID` and `stop` with no id interrupt its whole process group, kill it after `grace_seconds`, and its record ends `stopped` (before, `stop ID` was refused as started by an earlier run and `stop` with no id skipped it). A record whose process id now belongs to a process that does not lead its own process group (the id was reused) is closed as `unknown` at the start and never signalled. On Windows a job cannot outlive the service, so a process under a recorded id there is always closed as `unknown`. A job adopted this way has no time limit applied and no exit code; if it ends by itself it is `unknown`. `stop` with no id replies with the jobs still running after the interrupt; one that ends at once is not in the reply.
