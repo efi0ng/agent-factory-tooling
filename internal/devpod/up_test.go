@@ -130,7 +130,7 @@ func TestUpConfirmsTheLeaseOnceAndPutsTheCallersKeyOnRootAndTheWorkUser(t *testi
 		}
 		return 0, "", nil
 	}
-	up, err := devpod.Bring(context.Background(), r.deps(), r.cfg, devpod.UpRequest{Plan: "p1", Harness: "claude", Latest: true, PublicKey: callerKey})
+	up, err := devpod.Bring(context.Background(), r.deps(), r.cfg, devpod.UpRequest{Plan: "p1", Harness: "claude", Latest: true, PublicKey: callerKey, Secrets: []devpod.Secret{{File: guardedFile, Value: guardedText}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,6 +144,17 @@ func TestUpConfirmsTheLeaseOnceAndPutsTheCallersKeyOnRootAndTheWorkUser(t *testi
 	keys := r.pod.with(func(c call) bool { return strings.Contains(c.command, "authorized_keys") })
 	if len(keys) != 1 || keys[0].role != devpod.AsPool || string(keys[0].stdin) != callerKey+"\n" || !strings.Contains(keys[0].command, "/root") || !strings.Contains(keys[0].command, "getent passwd") {
 		t.Errorf("the key was put on the pod as %+v", keys)
+	}
+	order := map[string]int{}
+	for i, c := range r.pod.calls {
+		for _, k := range []string{"upload " + guardedFile, "setup-cmd", "update-claude"} {
+			if _, seen := order[k]; !seen && strings.Contains(c.command, k) {
+				order[k] = i
+			}
+		}
+	}
+	if !(order["upload "+guardedFile] < order["setup-cmd"] && order["setup-cmd"] < order["update-claude"]) {
+		t.Errorf("secret files must reach the pod before the set-up: %v", order)
 	}
 	if !has(r.pod.calls, devpod.AsPool, "update-claude") || !has(r.pod.calls, devpod.AsPool, "setpriv --reuid=agent") {
 		t.Error("the set-up and the update do not run as the work user")

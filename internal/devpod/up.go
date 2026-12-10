@@ -115,7 +115,7 @@ func (b *bringing) prepare(ctx context.Context) error {
 	steps := []struct {
 		name string
 		run  func(context.Context) error
-	}{{"confirm", b.confirm}, {"login", b.login}, {"keys", b.keysStage}, {"set-up", b.setup}, {"update", b.update}, {"secrets", b.secrets}, {"guard", b.guard}, {"record", b.record}}
+	}{{"confirm", b.confirm}, {"login", b.login}, {"keys", b.keysStage}, {"secrets", b.secrets}, {"set-up", b.setup}, {"update", b.update}, {"guard", b.guard}, {"record", b.record}}
 	for _, s := range steps {
 		b.stage = s.name
 		if err := s.run(ctx); err != nil {
@@ -230,7 +230,7 @@ func (b *bringing) command(ctx context.Context, what, script string, seconds int
 	return nil
 }
 
-// secrets uploads each secret file: the text travels as the upload's input, and the file is the work user's alone.
+// secrets uploads each secret file, before the set-up, which may need one (to clone a private repository): the text travels as the upload's input, and the file is the work user's alone.
 func (b *bringing) secrets(ctx context.Context) error {
 	pod := b.d.Dial(AsPool, b.access())
 	for _, s := range b.q.Secrets {
