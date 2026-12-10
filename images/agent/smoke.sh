@@ -13,6 +13,8 @@ login() {  # login "shell command": as the work user, as a login by ssh would se
 check() {  # check "what" "shell command run as the work user"
   if login "$2" >/dev/null 2>&1; then echo "ok   $1"; else echo "FAIL $1: $2"; failed=1; fi
 }
+# First: npm makes its cache folder again as soon as a later check runs it.
+check "no npm cache is kept" "[ ! -e ~/.npm ]"
 check "claude is $CLAUDE_CODE_VERSION" "[ \"\$(claude --version | awk '{print \$1}')\" = $CLAUDE_CODE_VERSION ]"
 check "pi is $PI_VERSION" "pi --version 2>&1 | grep -qF $PI_VERSION"
 check "opencode is $OPENCODE_VERSION" "[ \"\$(opencode --version)\" = $OPENCODE_VERSION ]"
@@ -26,6 +28,5 @@ check "PI's version notice is off for a login (/etc/environment)" "[ \"\$PI_SKIP
 check "sshd gives a login /etc/environment (PAM)" "grep -q '^session.*pam_env.so' /etc/pam.d/sshd"
 check "OpenCode's updater is off (its config in the home)" "jq -e '.autoupdate == false' ~/.config/opencode/opencode.json"
 check "nothing in the home is root's" "[ -z \"\$(find ~ ! -user $WORK_USER | head -1)\" ]"
-check "no npm cache is kept" "[ ! -e ~/.npm ]"
 check "no ssh host keys in the image" "! ls /etc/ssh/ssh_host_*"
 exit $failed
