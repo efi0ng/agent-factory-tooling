@@ -258,6 +258,25 @@ step 2799; step 2800`)
 			t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 		}
 	})
+	t.Run("the look list and drop run does not restart the clock; the session's own git does", func(t *testing.T) {
+		t.Setenv("LOOK_LINE", guard.LookCommand(time.Minute, []string{"/repo"}))
+		got := drive(t, work, `in_session() { proc "$1" "$2" S 1000; printf '%s (%s) S 9 %s %s 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0\n' "$1" "$2" "$1" "$3" >"$PROC_DIR/$1/stat"; }
+step 0
+in_session 50 timeout 50; printf 'bash\0-c\0%s' "$LOOK_LINE" >"$PROC_DIR/50/cmdline"; in_session 51 git 50; step 1000
+rm -r "$PROC_DIR/50" "$PROC_DIR/51"; step 1799; step 1800`)
+		if want := "0 kept\n1000 kept\n1799 kept\n1800 cleared"; got != want {
+			t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+		}
+		got = drive(t, work, `in_session() { proc "$1" "$2" S 1000; printf '%s (%s) S 9 %s %s 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0\n' "$1" "$2" "$1" "$3" >"$PROC_DIR/$1/stat"; }
+step 0
+printf 'opencode' >"$PROC_DIR/1/cmdline"; in_session 60 git 1; step 1000   # the session's
+rm -r "$PROC_DIR/60"; step 2799; step 2800
+echo 99999999999 >"$MARKER"; in_session 61 git 999; step 3000   # its session's leader is gone: unsure is work
+rm -r "$PROC_DIR/61"; step 4799`)
+		if want := "0 kept\n1000 kept\n2799 kept\n2800 cleared\n3000 kept\n4799 kept"; got != want {
+			t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+		}
+	})
 	t.Run("unpushed work and a failed look keep the pod", func(t *testing.T) {
 		os.WriteFile(filepath.Join(work, "scratch.txt"), []byte("x"), 0o600)
 		got := drive(t, work, `step 5000; step 9000

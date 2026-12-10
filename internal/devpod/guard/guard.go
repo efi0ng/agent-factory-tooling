@@ -28,9 +28,12 @@ var guardScript string
 //go:embed look.sh
 var lookScript string
 
-// GuardScript is the guard, with the switch to the work user in place.
+// lookName is the look's name on its command line, by which the guard knows it and its children.
+const lookName = "dev-pod-unpushed-look"
+
+// GuardScript is the guard, with the switch to the work user and the look's name in place.
 func GuardScript() string {
-	return strings.Replace(guardScript, "__AS_WORK__", podssh.AsUser("$WORK_USER", `"$@"`), 1)
+	return strings.NewReplacer("__AS_WORK__", podssh.AsUser("$WORK_USER", `"$@"`), "__LOOK_NAME__", lookName).Replace(guardScript)
 }
 
 // LookScript is the look at unpushed work.
@@ -59,7 +62,7 @@ func LookCommand(limit time.Duration, repos []string) string {
 	for i, r := range repos {
 		words[i] = podssh.Quote(r)
 	}
-	return fmt.Sprintf("timeout %d sh -c %s look %s", int(limit.Seconds()), podssh.Quote(lookScript), strings.Join(words, " "))
+	return fmt.Sprintf("timeout %d sh -c %s %s %s", int(limit.Seconds()), podssh.Quote(lookScript), lookName, strings.Join(words, " "))
 }
 
 // ProbeCommand, run as root, prints "working" when the work user runs a program that is no work to ignore, else "idle":

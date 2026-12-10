@@ -1,8 +1,8 @@
 # Runs on a dev pod as root. The session is idle while no program the work user started runs, apart from the names in
-# IGNORE (the harness, its servers, shells); any other program restarts the clock. Idle for IDLE_S with nothing unpushed
-# (the look), it clears the lease marker, and the pod's watchdog removes the pod. Unpushed work, or a look that fails or
-# runs out of time, leaves the pod. Settings come from the environment: IDLE_S, WORK_USER, REPOS and IGNORE (words), and
-# for tests DIR, TICK, PROC_DIR, WORK_UID and LOOK_S.
+# IGNORE (the harness, its servers, shells) and the look that `list` and `drop` run; any other program restarts the clock.
+# Idle for IDLE_S with nothing unpushed (the look), it clears the lease marker, and the pod's watchdog removes the pod.
+# Unpushed work, or a look that fails or runs out of time, leaves the pod. Settings come from the environment: IDLE_S,
+# WORK_USER, REPOS and IGNORE (words), and for tests DIR, TICK, PROC_DIR, WORK_UID and LOOK_S.
 DIR=${DIR:-/var/lib/pod-pool}
 TICK=${TICK:-30}
 PROC_DIR=${PROC_DIR:-/proc}
@@ -27,6 +27,15 @@ children_cpu() {
   echo $((${14} + ${15}))
 }
 
+# in_look PID: the process is part of the look that `list` or `drop` runs over ssh, which is dev-pod's own and no work. Each
+# ssh command is a login session of its own (the stat file's fourth field after the name), and the look's starts with its
+# own name on the command line; a session's own git has the session's. Unsure is work.
+in_look() {
+  line=$(cat "$PROC_DIR/$1/stat" 2>/dev/null) || return 1
+  set -- ${line##*) }
+  [ -n "$4" ] && grep -q "__LOOK_NAME__" "$PROC_DIR/$4/cmdline" 2>/dev/null
+}
+
 # work_active: a program of the work user runs. The process list is /proc, which every container has; a zombie is not
 # running; the names are the kernel's (at most 15 characters). A program on the ignore list is no work by itself, but a
 # command it ran and waited for since the last look is: the CPU its finished children used has risen. A process that is
@@ -41,16 +50,16 @@ work_active() {
     done <"$status"
     [ "$uid" = "$WORK_UID" ] || continue
     case $state in Z*) continue ;; esac
+    pid=${status%/status}; pid=${pid##*/}
     case " $IGNORE " in
       *" $name "*)
-        pid=${status%/status}; pid=${pid##*/}
         ticks=$(children_cpu "${status%status}stat") || continue
         cpu_now="$cpu_now$pid $ticks
 "
         before=$(printf '%s' "$cpu_before" | sed -n "s/^$pid //p")
         if [ -n "$before" ] && [ "$ticks" -gt "$before" ]; then busy=0; fi
         ;;
-      *) busy=0 ;;
+      *) in_look "$pid" || busy=0 ;;
     esac
   done
   cpu_before=$cpu_now

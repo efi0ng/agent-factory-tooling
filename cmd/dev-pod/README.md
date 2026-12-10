@@ -22,7 +22,7 @@ The look needs each repository to be a full clone: in a single-branch clone, a b
 
 ## The idle guard
 
-It runs on the pod as root. The session is idle while no program the work user started runs, apart from the names in `idle_ignore`; a zombie is not running. Any program restarts the clock. Idle for `idle_minutes` with nothing unpushed, it clears the pod's lease marker and the pool's watchdog removes the pod; unpushed work, or a look that fails, leaves the pod. A command an ignored program ran and waited for between two looks counts as work: the CPU time of that program's finished children has risen. It reads `/proc`, so it needs no systemd and no `ps`. The pod needs `sh`, `git`, `timeout`, `setpriv`, `getent`, `bash` and an SSH server.
+It runs on the pod as root. The session is idle while no program the work user started runs, apart from the names in `idle_ignore`; a zombie is not running. Any program restarts the clock, the session's own `git` included; the look at unpushed work that `list` and `drop` run does not. Idle for `idle_minutes` with nothing unpushed, it clears the pod's lease marker and the pool's watchdog removes the pod; unpushed work, or a look that fails, leaves the pod. A command an ignored program ran and waited for between two looks counts as work: the CPU time of that program's finished children has risen. It reads `/proc`, so it needs no systemd and no `ps`. The pod needs `sh`, `git`, `timeout`, `setpriv`, `getent`, `bash` and an SSH server.
 
 ## The project file
 
