@@ -94,7 +94,7 @@ func TestOnlyAnAllowedCardWithinThePriceCapIsRented(t *testing.T) {
 			t.Run(kind+"/"+tc.name, func(t *testing.T) {
 				r, c := rental(t, kind, tc.cards...)
 				c.podCost = tc.podCost
-				m, err := r.Rent(context.Background(), prefix+"1")
+				m, err := r.Rent(context.Background(), prefix+"1", pool.Sort{})
 				_, asked, removed := c.snapshot()
 				if tc.want == "" {
 					if err == nil {
@@ -123,7 +123,7 @@ func TestTheAccountKeyNeverReachesAPod(t *testing.T) {
 	for _, kind := range []string{"runpod", "vast"} {
 		t.Run(kind, func(t *testing.T) {
 			r, c := rental(t, kind, card{"card-a", 0.50})
-			m, err := r.Rent(context.Background(), prefix+"1")
+			m, err := r.Rent(context.Background(), prefix+"1", pool.Sort{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -160,7 +160,7 @@ func TestTheAccountKeyNeverReachesAPod(t *testing.T) {
 // refused before anything is sent.
 func TestAPodWhoseHostKeyChangedIsRefused(t *testing.T) {
 	r, c := rental(t, "runpod", card{"card-a", 0.50})
-	m, err := r.Rent(context.Background(), prefix+"1")
+	m, err := r.Rent(context.Background(), prefix+"1", pool.Sort{})
 	if err != nil || m.HostKey != c.ssh.HostKey {
 		t.Fatalf("the record's host key %q, the pod's %q: %v", m.HostKey, c.ssh.HostKey, err)
 	}
@@ -191,7 +191,7 @@ func TestVastLaunchModeChoosesTheCreateRequest(t *testing.T) {
 			if err := api.SetLaunchMode(mode); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := r.Rent(context.Background(), prefix+"1"); err != nil {
+			if _, err := r.Rent(context.Background(), prefix+"1", pool.Sort{}); err != nil {
 				t.Fatal(err)
 			}
 			created, _, _ := c.snapshot()
@@ -218,5 +218,66 @@ func TestVastLaunchModeChoosesTheCreateRequest(t *testing.T) {
 	}
 	if err := vast.New("http://unused", "k").SetLaunchMode("jupyter"); err == nil {
 		t.Fatal("an unknown launch mode was accepted")
+	}
+}
+
+// Claim 5: a CPU rental sends a cpu {id, vcpuCount} with the offer's data centres and no card, no memory and no CUDA
+// condition, for the cheapest flavour that holds the disk and memory asked and costs at most the CPU ceiling; a dev
+// rental sends the dev image and its registry credential id; and Vast.ai, which cannot, is never asked for either.
+func TestACPUOrDevPodIsRentedAsACPUPodAndNeverFromVast(t *testing.T) {
+	cpu := pool.CPU{MaxPricePerHour: 0.20, DiskGB: 50, Flavours: []string{"cpu5c", "cpu3c"}, VCPUs: 4, RAMGB: 8}
+	dev := pool.Dev{NamePrefix: "x-dev-", KeepFree: 1, CapHours: 12, Image: "dev-img", RegistryID: "cred-1"}
+	body := func(c *cloud) map[string]json.RawMessage {
+		created, _, _ := c.snapshot()
+		if len(created) != 1 {
+			t.Fatalf("%d pods created", len(created))
+		}
+		var m map[string]json.RawMessage
+		_ = json.Unmarshal([]byte(created[0]), &m)
+		return m
+	}
+	r, c := rental(t, "runpod", card{"cpu5c", 0.035}, card{"cpu3c", 0.03})
+	r.CPU, r.Dev = &cpu, &dev
+	m, err := r.Rent(context.Background(), prefix+"1", pool.Sort{CPU: true})
+	b := body(c)
+	if err != nil || m.PricePerHour != 0.14 || string(b["cpu"]) != `{"id":"cpu5c","vcpuCount":4}` || b["gpu"] != nil ||
+		b["registry"] != nil || string(b["image"]) != `"img"` || string(b["disk"]) != "50" || string(b["dataCenterIds"]) != `["EU-1"]` ||
+		strings.Contains(c.bodies[len(c.bodies)-1], "minCuda") {
+		t.Fatalf("%+v, %v, body %s", m, err, c.created)
+	}
+	r, c = rental(t, "runpod", card{"cpu5c", 0.035})
+	r.CPU, r.Dev = &cpu, &dev
+	if _, err := r.Rent(context.Background(), "x-dev-1", pool.Sort{Dev: true, CPU: true}); err != nil {
+		t.Fatal(err)
+	}
+	if b := body(c); string(b["image"]) != `"dev-img"` || string(b["registry"]) != `"cred-1"` || b["gpu"] != nil {
+		t.Fatalf("the dev body: %s", c.created)
+	}
+	if _, err := r.Rent(context.Background(), prefix+"2", pool.Sort{Dev: true}); err == nil {
+		t.Error("a dev pod was named with the review prefix")
+	}
+	dear := cpu
+	dear.MaxPricePerHour = 0.13
+	r.CPU = &dear
+	if _, err := r.Rent(context.Background(), "x-dev-3", pool.Sort{Dev: true, CPU: true}); err == nil {
+		t.Error("a flavour over the ceiling was rented")
+	}
+	if created, _, _ := c.snapshot(); len(created) != 1 {
+		t.Errorf("%d pods created", len(created))
+	}
+
+	v, vc := rental(t, "vast", card{"card-a", 0.5})
+	v.CPU, v.Dev = &cpu, &dev
+	for _, s := range []pool.Sort{{CPU: true}, {Dev: true}, {Dev: true, CPU: true}} {
+		name := prefix + "1"
+		if s.Dev {
+			name = "x-dev-1"
+		}
+		if _, err := v.Rent(context.Background(), name, s); err == nil || v.Rents(s) {
+			t.Errorf("Vast.ai rented %+v", s)
+		}
+	}
+	if created, _, _ := vc.snapshot(); len(created) != 0 || !v.Rents(pool.Sort{}) {
+		t.Errorf("created %v", created)
 	}
 }

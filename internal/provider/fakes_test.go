@@ -1,6 +1,7 @@
 package provider_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -79,15 +80,33 @@ func (c *cloud) handle(w http.ResponseWriter, r *http.Request) {
 				"dataCenters": []map[string]any{{"id": "EU-1", "availability": "HIGH"}}})
 		}
 		reply(map[string]any{"gpus": gpus})
+	case c.kind == "runpod" && r.Method == "GET" && path == "/catalog/cpus":
+		// A card's price is a vCPU's; cpu3c holds 10 GB of disk a vCPU and every other flavour 15.
+		var cpus []map[string]any
+		for _, k := range c.cards {
+			disk := 15
+			if k.name == "cpu3c" {
+				disk = 10
+			}
+			cpus = append(cpus, map[string]any{"id": k.name, "price": map[string]any{"securePerVcpu": k.price}, "ramGbPerVcpu": 2,
+				"maxContainerDiskGbPerVcpu": disk, "vcpu": map[string]any{"min": 2, "max": 32},
+				"dataCenters": []map[string]any{{"id": "EU-1", "availability": "HIGH"}}})
+		}
+		reply(map[string]any{"cpus": cpus})
 	case c.kind == "runpod" && r.Method == "POST" && path == "/pods":
 		var req struct {
 			Name string `json:"name"`
 			GPU  struct{ ID string }
+			CPU  struct {
+				ID        string
+				VCPUCount int `json:"vcpuCount"`
+			}
 		}
 		_ = json.Unmarshal(body, &req)
+		flavour := cmp.Or(req.GPU.ID, req.CPU.ID)
 		id := "pod" + strconv.Itoa(len(c.created)+1)
-		c.pods[id], c.prices[id] = req.Name, c.priceOf(req.GPU.ID)
-		c.created, c.asked = append(c.created, string(body)), append(c.asked, req.GPU.ID)
+		c.pods[id], c.prices[id] = req.Name, c.priceOf(flavour)*float64(max(1, req.CPU.VCPUCount))
+		c.created, c.asked = append(c.created, string(body)), append(c.asked, flavour)
 		reply(map[string]any{"id": id})
 	case c.kind == "runpod" && r.Method == "GET" && path == "/pods":
 		var pods []map[string]any

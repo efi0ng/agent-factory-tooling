@@ -25,6 +25,20 @@
 //	cards = ["NVIDIA GeForce RTX 4090"]     # as the provider spells them
 //	launch_mode = "ssh_direc"               # vast only: "args" boots an image that holds sshd, with the pool's own sshd
 //
+//	[cpu]                                   # optional: a request may ask for a CPU pod (cpu = true); the provider derives the memory
+//	max_price_per_hour = 0.20               # a CPU pod costing more is never rented
+//	disk_gb = 40
+//	flavours = ["cpu5c", "cpu3c"]           # as the provider spells them (RunPod only)
+//	vcpus = 4
+//	ram_gb = 8                              # a flavour that cannot give it at those vCPUs is no offer
+//
+//	[dev]                                   # optional: without it a dev request is refused
+//	name_prefix = "dev-"                    # ends in "-"; neither prefix begins the other; sweep never removes these
+//	keep_free = 2                           # places dev pods leave: they never pass max_pods less this
+//	cap_hours = 12                          # the service removes a dev pod this long after it was rented
+//	image = "registry.example/dev:1"        # a dev pod's image (RunPod only)
+//	registry_id = "abc123"                  # the provider's registry credential for the image; omit for a public image
+//
 //	[broker]
 //	listen = "100.64.0.1:4222"            # broker-config: where the broker binds
 //	store_dir = "/var/lib/pod-pool/js"    # broker-config: JetStream's folder

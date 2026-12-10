@@ -18,6 +18,9 @@ func (p *Pool) List(in ListIn) ListReply {
 		price := pd.Machine.PricePerHour
 		v := PodView{Name: pd.Name, Provider: pd.Provider, Status: pd.status(), AgeS: seconds(now.Sub(pd.Started)),
 			CostPerHour: price, Cost: round(price * now.Sub(pd.Started).Hours())}
+		if pd.dev() {
+			v.Kind, v.Address, v.Port, v.User, v.HostKey = pd.Kind, pd.Machine.Address, pd.Machine.Port, pd.Machine.User, pd.Machine.HostKey
+		}
 		if v.Status == StatusIdle {
 			v.IdleS = seconds(now.Sub(pd.IdleSince))
 		}

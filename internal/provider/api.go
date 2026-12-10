@@ -5,6 +5,7 @@ package provider
 
 import (
 	"context"
+	"time"
 
 	"github.com/efi0ng/agent-factory-tooling/internal/podssh"
 )
@@ -15,6 +16,11 @@ type Want struct {
 	MinVCPUs int
 	MinRAMGB int
 	MinCUDA  string
+
+	// CPU asks for a CPU pod: Cards are flavours, MinVCPUs the exact vCPU count, MinRAMGB the least memory and DiskGB the
+	// disk the flavour must allow. MinCUDA is not used.
+	CPU    bool
+	DiskGB int
 }
 
 // Offer is one card on offer, and what it costs an hour.
@@ -34,6 +40,7 @@ type Spec struct {
 	PublicKeys []string // the keys the pod lets in
 	Boot       string   // its start script (watchdog.Boot with the provider's OwnSSH)
 	KeysB64    string   // watchdog.EncodeKeys of PublicKeys, for a pod that installs them itself
+	Registry   string   // the provider's registry credential for Image; empty for a public image
 }
 
 // Found is a pod that runs and has an SSH port.
@@ -43,7 +50,12 @@ type Found struct {
 }
 
 // Listed is a pod of the account as the provider lists it.
-type Listed struct{ ID, Name string }
+type Listed struct {
+	ID, Name string
+	Target   podssh.Target // zero until the provider has assigned an address
+	Price    float64
+	Created  time.Time // zero when the provider does not say
+}
 
 // API is one provider's calls. An error never carries a key.
 type API interface {
@@ -59,6 +71,13 @@ type API interface {
 	List(ctx context.Context) ([]Listed, error)
 	// Remove removes a pod; one already gone is not an error.
 	Remove(ctx context.Context, id string) error
+}
+
+// CPUAPI is a provider that rents CPU pods and carries a registry credential for the image (RunPod). Only such a provider
+// is asked for a CPU pod or a dev pod.
+type CPUAPI interface {
+	API
+	CPUOffers(ctx context.Context, w Want) ([]Offer, error)
 }
 
 // Fits is whether a card may be rented at that price: above zero and at most max an hour.

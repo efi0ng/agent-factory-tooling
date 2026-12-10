@@ -75,18 +75,20 @@ func (a *API) Offers(ctx context.Context, w provider.Want) ([]provider.Offer, er
 }
 
 func (a *API) Create(ctx context.Context, o provider.Offer, s provider.Spec) (string, error) {
-	gpuReq := map[string]any{"id": o.Card, "count": 1, "minCudaVersion": s.Want.MinCUDA}
-	if s.Want.MinVCPUs > 0 {
-		gpuReq["minVcpuCountPerGpu"] = s.Want.MinVCPUs
-	}
-	if s.Want.MinRAMGB > 0 {
-		gpuReq["minRamPerGpu"] = s.Want.MinRAMGB
-	}
 	body := map[string]any{
-		"name": s.Name, "cloud": "SECURE", "dataCenterIds": o.Sites, "gpu": gpuReq,
+		"name": s.Name, "cloud": "SECURE", "dataCenterIds": o.Sites,
 		"image": s.Image, "disk": s.DiskGB, "ports": []string{"22/tcp"},
 		"entrypoint": []string{"bash", "-c"}, "cmd": []string{s.Boot},
-		"env": map[string]string{"NVIDIA_DRIVER_CAPABILITIES": "all", watchdog.KeysVariable: s.KeysB64},
+		"env": map[string]string{watchdog.KeysVariable: s.KeysB64},
+	}
+	if s.Want.CPU { // the memory is not sent: RunPod derives it from the vCPUs
+		body["cpu"] = map[string]any{"id": o.Card, "vcpuCount": s.Want.MinVCPUs}
+	} else {
+		body["gpu"] = gpuRequest(o, s)
+		body["env"] = map[string]string{"NVIDIA_DRIVER_CAPABILITIES": "all", watchdog.KeysVariable: s.KeysB64}
+	}
+	if s.Registry != "" {
+		body["registry"] = s.Registry
 	}
 	var out struct {
 		ID string `json:"id"`
@@ -101,13 +103,14 @@ func (a *API) Create(ctx context.Context, o provider.Offer, s provider.Spec) (st
 }
 
 type pod struct {
-	ID     string  `json:"id"`
-	Name   string  `json:"name"`
-	Status string  `json:"status"`
-	Cloud  string  `json:"cloud"`
-	Cost   float64 `json:"cost"`
-	DC     string  `json:"dataCenterId"`
-	SSH    struct {
+	ID        string  `json:"id"`
+	Name      string  `json:"name"`
+	Status    string  `json:"status"`
+	Cloud     string  `json:"cloud"`
+	Cost      float64 `json:"cost"`
+	CreatedAt string  `json:"createdAt"`
+	DC        string  `json:"dataCenterId"`
+	SSH       struct {
 		Direct struct {
 			Host     string `json:"host"`
 			Port     int    `json:"port"`
@@ -177,7 +180,7 @@ func (a *API) List(ctx context.Context) ([]provider.Listed, error) {
 			return nil, err
 		}
 		for _, p := range page.Pods {
-			listed = append(listed, provider.Listed{ID: p.ID, Name: p.Name})
+			listed = append(listed, p.listed())
 		}
 		if !page.Pagination.HasNext {
 			return listed, nil

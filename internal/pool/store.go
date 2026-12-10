@@ -25,15 +25,25 @@ type pod struct {
 	// It is saved, so a restart keeps it.
 	Removing bool `json:"removing,omitempty"`
 
+	// Kind is "dev" for a dev pod and CPU is a pod without a card. Found marks a dev pod the pool recorded from a
+	// provider's list, not one it rented: it is never granted.
+	Kind  string `json:"kind,omitempty"`
+	CPU   bool   `json:"cpu,omitempty"`
+	Found bool   `json:"found,omitempty"`
+
 	ready bool // rented and reachable; a pod still being rented is in memory only
 	busy  bool // a removal is in flight
 }
+
+func (p *pod) dev() bool { return p.Kind == KindDev }
+
+func (p *pod) sort() Sort { return Sort{Dev: p.dev(), CPU: p.CPU} }
 
 func (p *pod) status() string {
 	switch {
 	case !p.ready:
 		return StatusStarting
-	case p.Lease != "":
+	case p.Lease != "" || p.Found: // a found pod is somebody's session
 		return StatusRunning
 	}
 	return StatusIdle

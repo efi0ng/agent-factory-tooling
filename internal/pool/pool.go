@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -137,4 +138,12 @@ func (p *Pool) dropKey(key string) {
 	if err := p.store.del(p.ctx, key); err != nil {
 		p.log.Error("cannot delete from the bucket", "key", key, "err", err)
 	}
+}
+
+// ours is whether a provider's pod name is a review pod's: the pool removes such a pod it has no record of.
+func (p *Pool) ours(name string) bool { return strings.HasPrefix(name, p.cfg.Prefix) }
+
+// devName is whether a provider's pod name is a dev pod's.
+func (p *Pool) devName(name string) bool {
+	return p.cfg.Dev != nil && strings.HasPrefix(name, p.cfg.Dev.NamePrefix)
 }

@@ -56,3 +56,37 @@ func TestConfigIsReadAsGivenAndRefusedWhenUnsafe(t *testing.T) {
 		t.Errorf("a file with no [rental]: %v", err)
 	}
 }
+
+// Claim 6: the optional [cpu] and [dev] tables are read, none leaves them nil, and a file whose two name prefixes begin one
+// another (either way, or equal), whose keep_free is not below max_pods, or with an unknown key in a table is refused.
+func TestCPUAndDevTablesAreReadAndOverlappingPrefixesRefused(t *testing.T) {
+	const base = "prefix = \"pool-\"\nmax_pods = 8\nlease_minutes = 25\nidle_minutes = 5\nbackstop_minutes = 15\n"
+	const tables = "[cpu]\nmax_price_per_hour = 0.2\ndisk_gb = 40\nflavours = [\"cpu5c\"]\nvcpus = 4\nram_gb = 8\n" +
+		"[dev]\nname_prefix = \"dev-\"\nkeep_free = 2\ncap_hours = 12\nimage = \"ghcr.io/x/y\"\nregistry_id = \"abc\"\n"
+	load := func(text string) (pool.Config, error) {
+		path := filepath.Join(t.TempDir(), "pool.toml")
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return pool.LoadConfig(path)
+	}
+	c, err := load(base + tables)
+	if err != nil || c.Dev == nil || c.CPU == nil || c.Dev.KeepFree != 2 || c.Dev.RegistryID != "abc" || c.CPU.Flavours[0] != "cpu5c" || c.CPU.VCPUs != 4 {
+		t.Fatalf("%+v %+v, %v", c.Dev, c.CPU, err)
+	}
+	if c, err = load(base); err != nil || c.Dev != nil || c.CPU != nil {
+		t.Fatalf("no tables: %+v, %v", c, err)
+	}
+	for name, bad := range map[string]struct{ from, to string }{
+		"dev begins pool":  {"name_prefix = \"dev-\"", "name_prefix = \"pool-dev-\""},
+		"pool begins dev":  {"prefix = \"pool-\"", "prefix = \"dev-pool-\""},
+		"equal":            {"name_prefix = \"dev-\"", "name_prefix = \"pool-\""},
+		"keep_free is max": {"keep_free = 2", "keep_free = 8"},
+		"unknown in dev":   {"cap_hours = 12", "cap_hours = 12\nlifetime = 3"},
+		"no flavour":       {"flavours = [\"cpu5c\"]", "flavours = []"},
+	} {
+		if _, err := load(strings.Replace(base+tables, bad.from, bad.to, 1)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

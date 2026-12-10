@@ -51,7 +51,9 @@ func providersFromConfig(cfg pool.Config, withSSH bool, log *slog.Logger) ([]poo
 		default:
 			return nil, errors.New(`rental.providers: name must be "runpod" or "vast"`)
 		}
-		provs = append(provs, provider.New(api, ssh, cfg.Prefix, *cfg.Rental, time.Duration(cfg.IdleMinutes)*time.Minute, log))
+		rental := provider.New(api, ssh, cfg.Prefix, *cfg.Rental, time.Duration(cfg.IdleMinutes)*time.Minute, log)
+		rental.CPU, rental.Dev = cfg.CPU, cfg.Dev
+		provs = append(provs, rental)
 	}
 	return provs, nil
 }
