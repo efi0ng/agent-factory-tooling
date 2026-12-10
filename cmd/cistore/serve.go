@@ -19,6 +19,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
 
+	"github.com/efi0ng/agent-factory-tooling/internal/jobtoken"
 	"github.com/efi0ng/agent-factory-tooling/internal/s3"
 	"github.com/efi0ng/agent-factory-tooling/internal/secretfile"
 )
@@ -124,11 +125,7 @@ func (s *jobServer) respond(msg *nats.Msg, r reply) {
 	msg.Respond(data)
 }
 
-type tokenRequest struct {
-	Kind string `json:"kind"`
-	Job  string `json:"job"`
-	TTLS int64  `json:"ttl_s"` // 0 is the longest allowed
-}
+type tokenRequest = jobtoken.Request
 
 func (s *jobServer) tokenRequest(msg *nats.Msg) {
 	var req tokenRequest

@@ -7,18 +7,15 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/efi0ng/agent-factory-tooling/internal/jobtoken"
 )
 
 // jobFileEnv names the job file. When it names a file that exists, put and put-dir run in client mode.
 const jobFileEnv = "CISTORE_JOB_FILE"
 
-// jobFile is what `cistore token` writes: the job's token, its single-use Tailscale key and the broker's address
-// (as the tailnet knows it). Nothing in it is ever printed or logged.
-type jobFile struct {
-	Token     string `json:"token"`
-	TSAuthKey string `json:"ts_auth_key"`
-	Broker    string `json:"broker"`
-}
+// jobFile is what `cistore token` writes (see internal/jobtoken).
+type jobFile = jobtoken.File
 
 func readJobFile(path string) (jobFile, error) {
 	var jf jobFile
