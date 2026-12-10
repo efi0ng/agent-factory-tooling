@@ -49,7 +49,7 @@ func (p *Pool) Enqueue(in RequestIn) *Ticket {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		if in.RefuseIfFull && !p.canServeLocked() {
-			o := noPod("no pod is free and the pool is at its limit of %d", p.cfg.MaxPods)
+			o := noPod("no pod is free and the pool is at its limit of %d%s", p.cfg.MaxPods, p.downNoteLocked())
 			o.reply.Full = true
 			w.done <- o
 			return t

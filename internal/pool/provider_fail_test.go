@@ -166,3 +166,60 @@ func TestAPodWhoseRemovalFailedIsNeverGrantedAndIsRemovedLater(t *testing.T) {
 		t.Error("the removed pod is still recorded")
 	}
 }
+
+// downFake takes the fake provider down with an idle pod of its own: returns that pod.
+func downFake(r *rig) pool.Reply {
+	r.t.Helper()
+	a := r.request("a")
+	r.release(a.Lease)
+	r.pool.Tick(r.ctx)
+	r.fake.ListErr = errors.New("boom")
+	for range 2 {
+		r.clock.Advance(15 * time.Second)
+		r.pool.Tick(r.ctx)
+	}
+	if got := r.pool.List(pool.ListIn{V: pool.ProtocolVersion}).FailedProviders; len(got) != 1 {
+		r.t.Fatalf("the provider is not down: %+v", got)
+	}
+	return a
+}
+
+// Claim: while a provider is down the pool goes on with the other: its idle pod is not granted, it is not asked to
+// rent, its idle pod does not count as room and the refusal names it; once it answers, its idle pod is granted again.
+func TestAProviderThatIsDownIsLeftOutUntilItAnswers(t *testing.T) {
+	r := newRig(t, testConfig)
+	a := downFake(r)
+	b := r.request("b")
+	if !b.OK || b.Pod.Provider != "other" {
+		t.Fatalf("a request got %+v, want a pod of the provider that answers (not %s, idle at the one that is down)", b, a.Pod.Name)
+	}
+	full := r.pool.Enqueue(pool.RequestIn{V: pool.ProtocolVersion, Plan: "c", Branch: "w", WaitS: 60, RefuseIfFull: true}).Wait(r.ctx)
+	if !full.NoPod || !full.Full || !strings.Contains(full.Error, "down: fake (boom)") {
+		t.Fatalf("a request that must not wait got %+v, want a full refusal naming the provider that is down", full)
+	}
+	r.fake.ListErr = nil
+	r.clock.Advance(120 * time.Second)
+	r.pool.Tick(r.ctx)
+	r.release(b.Lease)
+	if c := r.request("c"); !c.OK || c.Pod.Name != a.Pod.Name {
+		t.Fatalf("after the provider answered a request got %+v, want its idle pod %s", c, a.Pod.Name)
+	}
+}
+
+// Claim: the backstop never removes a pod of a provider that is down, and does once it answers.
+func TestTheBackstopLeavesTheIdlePodOfAProviderThatIsDown(t *testing.T) {
+	r := newRig(t, testConfig)
+	a := downFake(r)
+	r.clock.Advance(21 * time.Minute) // past idle time and backstop
+	r.pool.Tick(r.ctx)
+	if len(r.fake.Removed()) != 0 {
+		t.Fatalf("removed %v while the provider is down", r.fake.Removed())
+	}
+	r.fake.ListErr = nil
+	r.clock.Advance(120 * time.Second)
+	r.pool.Tick(r.ctx)
+	r.pool.Tick(r.ctx) // the backstop acts at the tick after the one that heard it answer
+	if !slices.Equal(r.fake.Removed(), []string{a.Pod.Name}) {
+		t.Errorf("removed %v after the provider answered, want %s", r.fake.Removed(), a.Pod.Name)
+	}
+}

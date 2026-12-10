@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// providerWait is how long a provider gets to list its pods, and to remove one the pool removes by itself: a hanging
+// providerWait is how long a provider gets to list its pods, and to remove one: a hanging
 // provider must not use up the wait of a caller of the pool.
 const providerWait = 10 * time.Second
 

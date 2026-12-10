@@ -40,7 +40,7 @@ func (p *Pool) Tick(ctx context.Context) {
 			kept = append(kept, w)
 			continue
 		}
-		w.done <- noPod("no pod within %d s", w.req.WaitS)
+		w.done <- noPod("no pod within %d s%s", w.req.WaitS, p.downNoteLocked())
 	}
 	p.waiters = kept
 	for hash, l := range p.leases {
