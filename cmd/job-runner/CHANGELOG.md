@@ -1,5 +1,9 @@
 # job-runner changelog
 
+## 0.1.5
+
+Nothing changes for this tool: it shares the pool client package, which gained a `List` call.
+
 ## 0.1.4
 
 No change in behaviour: the pool package it shares with `pod-pool` gained dev pods and CPU pods.

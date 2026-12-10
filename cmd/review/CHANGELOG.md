@@ -1,5 +1,9 @@
 # review changelog
 
+## 0.7.5
+
+Nothing changes for this tool: the pool request rounds, the SSH pod wrapper, the work-user switch and the interrupt handling now live in packages that `dev-pod` shares.
+
 ## 0.7.4
 
 No change in behaviour: the pool package it shares with `pod-pool` gained dev pods and CPU pods.

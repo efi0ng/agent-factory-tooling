@@ -1,5 +1,9 @@
 # pod-pool changelog
 
+## 0.7.1
+
+Nothing changes for this tool: it shares the pool client and SSH packages, which gained a `List` call and a pod wrapper.
+
 ## 0.7.0
 
 The pool rents CPU pods and dev pods, on RunPod only. Two optional tables in the pool file: `[cpu]` (`max_price_per_hour`, `disk_gb`, `flavours`, `vcpus`, `ram_gb`) and `[dev]` (`name_prefix`, `keep_free`, `cap_hours`, `image`, `registry_id`). With neither table nothing changes. `name_prefix` and `prefix` must not begin one another, and `keep_free` must be above 0 and below `max_pods`. An older pool refuses a file with these tables (unknown key), so install this binary before adding them. No new key line starts with `prefix`, `max_pods`, `lease_minutes`, `idle_minutes` or `backstop_minutes`.
