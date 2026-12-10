@@ -1,5 +1,9 @@
 # dev-pod changelog
 
+## 0.1.1
+
+A dev pod idle with everything pushed is no longer kept by being looked at: the look at unpushed work that `dev-pod list` and `drop` run on it does not restart its idle clock. The session's own `git` still does. A pod already up keeps the guard it was given.
+
 ## 0.1.0
 
 A dev pod idle for the project file's `idle_minutes` (for example 30) with everything pushed is removed; idle with unpushed work, it is kept; the pool's age limit (for example 12 hours) is the hard limit and removes it whatever it holds. The pool alone does not remove an idle dev pod: the guard this tool starts on the pod does.
