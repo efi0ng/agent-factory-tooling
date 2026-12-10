@@ -1,5 +1,9 @@
 # job-runner changelog
 
+## 0.1.6
+
+No change of behaviour: rebuilt with the broker config of `internal/brokerconf`, which now also lets the monitor login call `cistore.reports`.
+
 ## 0.1.5
 
 Nothing changes for this tool: it shares the pool client package, which gained a `List` call.

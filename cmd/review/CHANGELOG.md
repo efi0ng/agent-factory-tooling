@@ -1,5 +1,9 @@
 # review changelog
 
+## 0.7.6
+
+No change of behaviour: rebuilt with the broker config of `internal/brokerconf`, which now also lets the monitor login call `cistore.reports`.
+
 ## 0.7.5
 
 Nothing changes for this tool: the pool request rounds, the SSH pod wrapper, the work-user switch and the interrupt handling now live in packages that `dev-pod` shares.
