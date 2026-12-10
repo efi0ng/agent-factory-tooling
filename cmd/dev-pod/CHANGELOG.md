@@ -1,5 +1,9 @@
 # dev-pod changelog
 
+## 0.2.0
+
+An idle dev pod shown in Herdr is removed again: Herdr's core runs `git` every minute, and the guard read that as work, so the pod stayed until its age limit. New optional key `idle_ignore_children` in the project file: those of `idle_ignore` whose own finished commands are no work either (for Herdr: `["herdr-core", "hc"]`). Without it nothing changes.
+
 ## 0.1.1
 
 A dev pod idle with everything pushed is no longer kept by being looked at: the look at unpushed work that `dev-pod list` and `drop` run on it does not restart its idle clock. The session's own `git` still does. A pod already up keeps the guard it was given.
