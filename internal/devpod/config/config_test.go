@@ -54,6 +54,7 @@ func TestTheProjectFileIsHeldToItsRules(t *testing.T) {
 		"not a harness":          strings.Replace(good, "claude = ", "emacs = ", 1),
 		"idle_minutes is needed": strings.Replace(good, "idle_minutes = 30", "", 1),
 		"not a program name":     strings.Replace(good, `"sshd"`, `"a b"`, 1),
+		"is not in idle_ignore":  strings.Replace(good, "setup_seconds", "idle_ignore_children = [\"hc\"]\nsetup_seconds", 1),
 	} {
 		if err := load(text); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want %q, got %v", want, err)

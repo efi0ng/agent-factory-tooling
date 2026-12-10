@@ -261,7 +261,7 @@ func (b *bringing) guard(ctx context.Context) error {
 			return b.fail("the guard could not be uploaded (%v)", err)
 		}
 	}
-	s := guard.Settings{Idle: b.c.Idle(), WorkUser: b.c.WorkUser, Repos: b.c.Repos, Ignore: b.c.IdleIgnore}
+	s := guard.Settings{Idle: b.c.Idle(), WorkUser: b.c.WorkUser, Repos: b.c.Repos, Ignore: b.c.IdleIgnore, IgnoreChildren: b.c.IdleIgnoreChildren}
 	_, err := b.root(ctx, s.InstallCommand(), nil)
 	if err != nil {
 		return b.fail("the guard could not be started (%v)", err)
