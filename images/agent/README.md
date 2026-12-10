@@ -1,6 +1,6 @@
 # Agent image
 
-A Dockerfile that adds three coding agents to a base image: Claude Code, PI (with the `pi-subagents` package) and OpenCode, each at a version you give. It also adds the Go toolchain, `jq` and a `python` name. The agents are installed so that the work user can update them without root, and each one's own updating is turned off.
+A Dockerfile that adds three coding agents to a base image: Claude Code, PI (with the `pi-subagents` package) and OpenCode, each at a version you give. It also adds the Go toolchain, `jq`, `tmux` and a `python` name. The agents are installed so that the work user can update them without root, and each one's own updating is turned off.
 
 ## What the base must hold
 

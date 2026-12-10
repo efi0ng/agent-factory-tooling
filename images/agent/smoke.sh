@@ -20,7 +20,7 @@ check "pi is $PI_VERSION" "pi --version 2>&1 | grep -qF $PI_VERSION"
 check "opencode is $OPENCODE_VERSION" "[ \"\$(opencode --version)\" = $OPENCODE_VERSION ]"
 check "pi loads pi-subagents $PI_SUBAGENTS_VERSION" "grep -qF pi-subagents ~/.pi/agent/settings.json && [ \"\$(jq -r .version \$(find ~/.pi -path '*/node_modules/pi-subagents/package.json' | head -1))\" = $PI_SUBAGENTS_VERSION ]"
 check "go is $GO_VERSION" "[ \"\$(go env GOVERSION)\" = go$GO_VERSION ]"
-check "python and jq" "python --version && jq --version"
+check "python, jq and tmux" "python --version && jq --version && tmux -V"
 check "the work user can update each agent: npm's prefix is its own folder, and each name on the PATH leads into it" \
   "[ \"\$(npm prefix -g)\" = $TOOLS_DIR ] && [ -w $TOOLS_DIR/lib/node_modules ] && [ -O \"\$(readlink -f \$(command -v claude))\" ] && [ -O \"\$(readlink -f \$(command -v opencode))\" ] && [ -O \"\$(readlink -f $TOOLS_DIR/bin/pi)\" ] && [ \"\$(command -v pi)\" = /usr/local/bin/pi ]"
 check "Claude Code's updater is off for a login (managed settings)" "jq -e '.env.DISABLE_AUTOUPDATER == \"1\"' /etc/claude-code/managed-settings.json"

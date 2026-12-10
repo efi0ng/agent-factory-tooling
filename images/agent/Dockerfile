@@ -18,10 +18,10 @@ ENV DEBIAN_FRONTEND=noninteractive
 # ENV does not.
 ARG TOOLS_DIR=/opt/agent-tools
 
-# jq, and Go from go.dev, checked against its SHA-256. apt's lists stay as the base left them; only its downloaded packages go.
+# jq, tmux (it keeps a session alive when its ssh login ends), and Go from go.dev, checked against its SHA-256. apt's lists stay as the base left them; only its downloaded packages go.
 RUN set -eux; \
     apt-get update -qq; \
-    apt-get install -y -qq --no-install-recommends jq; \
+    apt-get install -y -qq --no-install-recommends jq tmux; \
     apt-get clean; \
     ln -sf "$(command -v python3)" /usr/local/bin/python; \
     curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" -o /tmp/go.tar.gz; \
