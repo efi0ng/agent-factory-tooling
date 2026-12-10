@@ -420,11 +420,11 @@ func (a *app) serveUntil(ctx context.Context, args []string) error {
 	defer nc.Close()
 	s := newJobServer(nc, issuer, sv.FolderPrefix, sv.Kinds, sv.ReportKinds, sv.PodTag, signing, bucket, keys)
 	s.logf = func(format string, args ...any) { fmt.Fprintf(a.errs, "cistore serve: "+format+"\n", args...) }
-	if err := s.start(); err != nil {
-		return fmt.Errorf("serve: cannot subscribe")
-	}
 	if a.now != nil {
 		s.now = a.now
+	}
+	if err := s.start(); err != nil {
+		return fmt.Errorf("serve: cannot subscribe")
 	}
 	if a.ready != nil {
 		a.ready()
