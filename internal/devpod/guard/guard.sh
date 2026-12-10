@@ -2,7 +2,7 @@
 # IGNORE (the harness, its servers, shells) and the look that `list` and `drop` run; any other program restarts the clock.
 # Idle for IDLE_S with nothing unpushed (the look), it clears the lease marker, and the pod's watchdog removes the pod.
 # Unpushed work, or a look that fails or runs out of time, leaves the pod. Settings come from the environment: IDLE_S,
-# WORK_USER, REPOS and IGNORE (words), and for tests DIR, TICK, PROC_DIR, WORK_UID and LOOK_S.
+# WORK_USER, REPOS, IGNORE and IGNORE_CHILDREN (words), and for tests DIR, TICK, PROC_DIR, WORK_UID and LOOK_S.
 DIR=${DIR:-/var/lib/pod-pool}
 TICK=${TICK:-30}
 PROC_DIR=${PROC_DIR:-/proc}
@@ -39,7 +39,7 @@ in_look() {
 # work_active: a program of the work user runs. The process list is /proc, which every container has; a zombie is not
 # running; the names are the kernel's (at most 15 characters). A program on the ignore list is no work by itself, but a
 # command it ran and waited for since the last look is: the CPU its finished children used has risen. A process that is
-# new or gone is not a rise.
+# new or gone is not a rise; nor is one of IGNORE_CHILDREN, a server that runs commands of its own with nobody working.
 work_active() {
   busy=1 cpu_now=
   for status in "$PROC_DIR"/[0-9]*/status; do
@@ -53,6 +53,7 @@ work_active() {
     pid=${status%/status}; pid=${pid##*/}
     case " $IGNORE " in
       *" $name "*)
+        case " $IGNORE_CHILDREN " in *" $name "*) continue ;; esac
         ticks=$(children_cpu "${status%status}stat") || continue
         cpu_now="$cpu_now$pid $ticks
 "

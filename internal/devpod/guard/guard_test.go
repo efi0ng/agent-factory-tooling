@@ -258,6 +258,15 @@ step 2799; step 2800`)
 			t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 		}
 	})
+	t.Run("a command a terminal server runs by itself does not restart the clock; the session's do", func(t *testing.T) {
+		t.Setenv("IGNORE_CHILDREN", "sshd")
+		got := drive(t, work, `proc 6 sshd S 1000; stat 6 sshd 5 5; step 0
+stat 6 sshd 6 5; step 900; stat 6 sshd 900 5; step 1799; step 1800
+echo 99999999999 >"$MARKER"; stat 1 "(a b) c" 0 7; step 1900   # the session's own shell`)
+		if want := "0 kept\n900 kept\n1799 kept\n1800 cleared\n1900 kept"; got != want {
+			t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+		}
+	})
 	t.Run("the look list and drop run does not restart the clock; the session's own git does", func(t *testing.T) {
 		t.Setenv("LOOK_LINE", guard.LookCommand(time.Minute, []string{"/repo"}))
 		got := drive(t, work, `in_session() { proc "$1" "$2" S 1000; printf '%s (%s) S 9 %s %s 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0\n' "$1" "$2" "$1" "$3" >"$PROC_DIR/$1/stat"; }

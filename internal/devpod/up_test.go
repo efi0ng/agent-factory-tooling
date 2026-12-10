@@ -162,7 +162,7 @@ func TestUpConfirmsTheLeaseOnceAndPutsTheCallersKeyOnRootAndTheWorkUser(t *testi
 	if !has(r.pod.calls, devpod.AsPool, "update-claude") || !has(r.pod.calls, devpod.AsPool, "setpriv --reuid=agent") {
 		t.Error("the set-up and the update do not run as the work user")
 	}
-	if !has(r.pod.calls, devpod.AsPool, "IDLE_S=1800 WORK_USER='agent' REPOS='/home/agent/project' IGNORE='bash sshd' setsid nohup sh") {
+	if !has(r.pod.calls, devpod.AsPool, "IDLE_S=1800 WORK_USER='agent' REPOS='/home/agent/project' IGNORE='bash sshd' IGNORE_CHILDREN='' setsid nohup sh") {
 		t.Error("the guard was not started with the project's idle time")
 	}
 	if got := r.state["dev-pod-1"]; got.Address != "203.0.113.5" || got.HostKey == "" {

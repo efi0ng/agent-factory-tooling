@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,18 +21,20 @@ var Harnesses = []string{"claude", "pi", "opencode"}
 
 // Config is the dev-pod file.
 type Config struct {
-	SSHKeyFile     string       `toml:"ssh_key_file"`      // the caller's own private key, made when missing; its public key goes on the pod
-	PoolSSHKeyFile string       `toml:"pool_ssh_key_file"` // the pool's private key: `up` logs in with it first, as root (it is the only key a new pod holds)
-	WorkUser       string       `toml:"work_user"`         // the pod user the session runs as: never root
-	WaitMinutes    int          `toml:"wait_minutes"`      // how long `up` waits for a pod
-	IdleMinutes    int          `toml:"idle_minutes"`      // idle this long with nothing unpushed, and the pod goes
-	Repos          []string     `toml:"repos"`             // absolute paths on the pod; the look reads each and all its worktrees
-	IdleIgnore     []string     `toml:"idle_ignore"`       // names of the work user's programs that are no work: the harness, its servers, shells
-	SetupSeconds   int          `toml:"setup_seconds"`
-	UpdateSeconds  int          `toml:"update_seconds"` // with `--latest`
-	Commands       Commands     `toml:"commands"`
-	SecretFiles    []SecretFile `toml:"secret_files"`
-	Pool           Pool         `toml:"pool"`
+	SSHKeyFile     string   `toml:"ssh_key_file"`      // the caller's own private key, made when missing; its public key goes on the pod
+	PoolSSHKeyFile string   `toml:"pool_ssh_key_file"` // the pool's private key: `up` logs in with it first, as root (it is the only key a new pod holds)
+	WorkUser       string   `toml:"work_user"`         // the pod user the session runs as: never root
+	WaitMinutes    int      `toml:"wait_minutes"`      // how long `up` waits for a pod
+	IdleMinutes    int      `toml:"idle_minutes"`      // idle this long with nothing unpushed, and the pod goes
+	Repos          []string `toml:"repos"`             // absolute paths on the pod; the look reads each and all its worktrees
+	IdleIgnore     []string `toml:"idle_ignore"`       // names of the work user's programs that are no work: the harness, its servers, shells
+	// IdleIgnoreChildren are those of IdleIgnore that run commands of their own with nobody working (a terminal server).
+	IdleIgnoreChildren []string     `toml:"idle_ignore_children"`
+	SetupSeconds       int          `toml:"setup_seconds"`
+	UpdateSeconds      int          `toml:"update_seconds"` // with `--latest`
+	Commands           Commands     `toml:"commands"`
+	SecretFiles        []SecretFile `toml:"secret_files"`
+	Pool               Pool         `toml:"pool"`
 }
 
 // Commands run on the pod as the work user, with bash. A command's own failure is a nonzero exit.
@@ -105,6 +108,11 @@ func (c Config) Validate() error {
 	for _, n := range c.IdleIgnore {
 		if !progRe.MatchString(n) {
 			return fmt.Errorf("idle_ignore: %q is not a program name", n)
+		}
+	}
+	for _, n := range c.IdleIgnoreChildren {
+		if !slices.Contains(c.IdleIgnore, n) {
+			return fmt.Errorf("idle_ignore_children: %q is not in idle_ignore", n)
 		}
 	}
 	for h := range c.Commands.Update {

@@ -46,12 +46,14 @@ type Settings struct {
 	WorkUser string
 	Repos    []string
 	Ignore   []string
+	// IgnoreChildren are those of Ignore whose finished children are no work either.
+	IgnoreChildren []string
 }
 
 // InstallCommand starts the installed guard, detached.
 func (s Settings) InstallCommand() string {
-	env := fmt.Sprintf("IDLE_S=%d WORK_USER=%s REPOS=%s IGNORE=%s", int(s.Idle.Seconds()), podssh.Quote(s.WorkUser),
-		podssh.Quote(strings.Join(s.Repos, " ")), podssh.Quote(strings.Join(s.Ignore, " ")))
+	env := fmt.Sprintf("IDLE_S=%d WORK_USER=%s REPOS=%s IGNORE=%s IGNORE_CHILDREN=%s", int(s.Idle.Seconds()), podssh.Quote(s.WorkUser),
+		podssh.Quote(strings.Join(s.Repos, " ")), podssh.Quote(strings.Join(s.Ignore, " ")), podssh.Quote(strings.Join(s.IgnoreChildren, " ")))
 	return fmt.Sprintf("(env %s setsid nohup sh %s >%s 2>&1 </dev/null &)", env, GuardPath, LogPath)
 }
 

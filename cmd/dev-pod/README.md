@@ -22,11 +22,11 @@ The look needs each repository to be a full clone: in a single-branch clone, a b
 
 ## The idle guard
 
-It runs on the pod as root. The session is idle while no program the work user started runs, apart from the names in `idle_ignore`; a zombie is not running. Any program restarts the clock, the session's own `git` included; the look at unpushed work that `list` and `drop` run does not. Idle for `idle_minutes` with nothing unpushed, it clears the pod's lease marker and the pool's watchdog removes the pod; unpushed work, or a look that fails, leaves the pod. A command an ignored program ran and waited for between two looks counts as work: the CPU time of that program's finished children has risen. It reads `/proc`, so it needs no systemd and no `ps`. The pod needs `sh`, `git`, `timeout`, `setpriv`, `getent`, `bash` and an SSH server.
+It runs on the pod as root. The session is idle while no program the work user started runs, apart from the names in `idle_ignore`; a zombie is not running. Any program restarts the clock, the session's own `git` included; the look at unpushed work that `list` and `drop` run does not. Idle for `idle_minutes` with nothing unpushed, it clears the pod's lease marker and the pool's watchdog removes the pod; unpushed work, or a look that fails, leaves the pod. A command an ignored program ran and waited for between two looks counts as work: the CPU time of that program's finished children has risen. A program also in `idle_ignore_children` is let off that too: a terminal server runs commands of its own (Herdr's core asks `git` every minute) and would keep every pod. It reads `/proc`, so it needs no systemd and no `ps`. The pod needs `sh`, `git`, `timeout`, `setpriv`, `getent`, `bash` and an SSH server.
 
 ## The project file
 
-TOML; every key is needed except `[commands.update]` and `[[secret_files]]`; unknown keys are refused. A secret is never in the file: a secret file names the environment variable that holds its text.
+TOML; every key is needed except `idle_ignore_children`, `[commands.update]` and `[[secret_files]]`; unknown keys are refused. A secret is never in the file: a secret file names the environment variable that holds its text.
 
 ```toml
 ssh_key_file      = "~/.ssh/dev-pod"   # the caller's own key; made (ed25519) when missing
@@ -36,6 +36,7 @@ wait_minutes      = 10                 # how long `up` waits for a pod
 idle_minutes      = 30
 repos             = ["/home/worker/project"]      # the look reads each and all its worktrees
 idle_ignore       = ["bash", "sshd", "my-harness"] # programs of the work user that are no work
+idle_ignore_children = []                # those of idle_ignore whose own commands are no work either
 setup_seconds     = 900
 update_seconds    = 300
 
