@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/efi0ng/agent-factory-tooling/internal/interrupt"
 	"github.com/efi0ng/agent-factory-tooling/internal/podssh"
 	"github.com/efi0ng/agent-factory-tooling/internal/pool"
 	"github.com/efi0ng/agent-factory-tooling/internal/pool/client"
@@ -106,7 +107,7 @@ func launch(q request, errs io.Writer) (int, error) {
 	if _, err := os.Stat(q.resultPath); err == nil { // before the broker is touched
 		return run.ExitRefused, fmt.Errorf("%s already exists: a paid run is not repeated for a head", q.resultPath)
 	}
-	ctx, stop := stopContext()
+	ctx, stop := interrupt.Context()
 	defer stop()
 	nc, err := client.Connect(cfg.Pool.URL, cfg.Pool.CredentialsFile, "review")
 	if err != nil {
@@ -116,7 +117,7 @@ func launch(q request, errs io.Writer) (int, error) {
 	deps := run.Deps{
 		Pool: client.NATS{Conn: nc},
 		Dial: func(a pool.PodAccess) run.Pod {
-			return run.SSHPod{Client: ssh, Target: podssh.Target{Address: a.Address, Port: a.Port, User: a.User}, HostKey: a.HostKey}
+			return podssh.Pod{Client: ssh, Target: podssh.Target{Address: a.Address, Port: a.Port, User: a.User}, HostKey: a.HostKey}
 		},
 		Publisher: publish.For(cfg, deployKey),
 		Clock:     realClock{},

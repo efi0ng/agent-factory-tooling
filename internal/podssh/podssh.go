@@ -193,3 +193,23 @@ func tail(s string) string {
 	}
 	return s
 }
+
+// Pod is one pod reached with one client, pinned to a host key: the commands a caller runs on it.
+type Pod struct {
+	Client  *Client
+	Target  Target
+	HostKey string
+}
+
+func (p Pod) Exec(ctx context.Context, command string, stdin []byte, out io.Writer) (int, error) {
+	return p.Client.Exec(ctx, p.Target, p.HostKey, command, stdin, out)
+}
+
+func (p Pod) Upload(ctx context.Context, path string, data []byte) error {
+	return p.Client.Upload(ctx, p.Target, p.HostKey, path, data)
+}
+
+// AsUser is command run as that user (a plain user name) with the user's own home, from a root login.
+func AsUser(user, command string) string {
+	return "setpriv --reuid=" + user + " --regid=" + user + " --init-groups env HOME=\"$(getent passwd " + user + " | cut -d: -f6)\" USER=" + user + " LOGNAME=" + user + " " + command
+}

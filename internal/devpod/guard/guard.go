@@ -1,0 +1,70 @@
+// Package guard is what a dev pod holds beside the pool's watchdog: the idle guard, which clears the pod's lease marker
+// when the session has gone idle with nothing unpushed, and the look at unpushed work that the guard, `drop` and `list`
+// all run. Both are POSIX shell scripts, so a container with no systemd and no ps runs them.
+package guard
+
+import (
+	_ "embed"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/efi0ng/agent-factory-tooling/internal/podssh"
+	"github.com/efi0ng/agent-factory-tooling/internal/watchdog"
+)
+
+// Where the scripts live on the pod: with the watchdog and its marker.
+const (
+	Dir        = watchdog.Dir
+	GuardPath  = Dir + "/dev-guard.sh"
+	LookPath   = Dir + "/look.sh"
+	LogPath    = Dir + "/guard.log"
+	MarkerPath = Dir + "/lease"
+)
+
+//go:embed guard.sh
+var guardScript string
+
+//go:embed look.sh
+var lookScript string
+
+// GuardScript is the guard, with the switch to the work user in place.
+func GuardScript() string {
+	return strings.Replace(guardScript, "__AS_WORK__", podssh.AsUser("$WORK_USER", `"$@"`), 1)
+}
+
+// LookScript is the look at unpushed work.
+func LookScript() string { return lookScript }
+
+// Settings are the project's: how long idle, whose programs count, which repositories the look reads and which program
+// names are no work.
+type Settings struct {
+	Idle     time.Duration
+	WorkUser string
+	Repos    []string
+	Ignore   []string
+}
+
+// InstallCommand starts the installed guard, detached.
+func (s Settings) InstallCommand() string {
+	env := fmt.Sprintf("IDLE_S=%d WORK_USER=%s REPOS=%s IGNORE=%s", int(s.Idle.Seconds()), podssh.Quote(s.WorkUser),
+		podssh.Quote(strings.Join(s.Repos, " ")), podssh.Quote(strings.Join(s.Ignore, " ")))
+	return fmt.Sprintf("(env %s setsid nohup sh %s >%s 2>&1 </dev/null &)", env, GuardPath, LogPath)
+}
+
+// LookCommand runs the look as whoever runs the command, for at most limit; it carries the script, so the pod keeps
+// nothing for it. The exit status is the look's: 0 only when nothing is unpushed (124: it ran out of time).
+func LookCommand(limit time.Duration, repos []string) string {
+	words := make([]string, len(repos))
+	for i, r := range repos {
+		words[i] = podssh.Quote(r)
+	}
+	return fmt.Sprintf("timeout %d sh -c %s look %s", int(limit.Seconds()), podssh.Quote(lookScript), strings.Join(words, " "))
+}
+
+// ProbeCommand, run as root, prints "working" when the work user runs a program that is no work to ignore, else "idle":
+// the guard's own test of it.
+func ProbeCommand(workUser string, ignore []string) string {
+	return fmt.Sprintf("GUARD_SOURCED=1 WORK_USER=%s IGNORE=%s sh -c %s", podssh.Quote(workUser), podssh.Quote(strings.Join(ignore, " ")),
+		podssh.Quote(GuardScript()+"\nif work_active; then echo working; else echo idle; fi\n"))
+}

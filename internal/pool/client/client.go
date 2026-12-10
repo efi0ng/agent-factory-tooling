@@ -29,31 +29,45 @@ type NATS struct{ Conn *nats.Conn }
 
 // Request asks for a pod and waits for the grant, or the pool's answer that there is none.
 func (c NATS) Request(ctx context.Context, in pool.RequestIn) (pool.Reply, error) {
-	return call(ctx, c.Conn, pool.SubjectRequest, in)
+	var reply pool.Reply
+	err := call(ctx, c.Conn, pool.SubjectRequest, in, &reply)
+	return reply, err
 }
 
 // Renew keeps the lease for another lease period.
 func (c NATS) Renew(ctx context.Context, in pool.LeaseIn) (pool.Reply, error) {
-	return call(ctx, c.Conn, pool.SubjectRenew, in)
+	return request(ctx, c.Conn, pool.SubjectRenew, in)
 }
 
 // Release ends the lease; its reply carries the lease's cost.
 func (c NATS) Release(ctx context.Context, in pool.LeaseIn) (pool.Reply, error) {
-	return call(ctx, c.Conn, pool.SubjectRelease, in)
+	return request(ctx, c.Conn, pool.SubjectRelease, in)
 }
 
-func call(ctx context.Context, nc *nats.Conn, subject string, in any) (pool.Reply, error) {
+// List reads the pool's pods; it is the monitor's service, so it needs the monitor's login.
+func (c NATS) List(ctx context.Context, in pool.ListIn) (pool.ListReply, error) {
+	var reply pool.ListReply
+	err := call(ctx, c.Conn, pool.SubjectList, in, &reply)
+	return reply, err
+}
+
+func request(ctx context.Context, nc *nats.Conn, subject string, in pool.LeaseIn) (pool.Reply, error) {
+	var reply pool.Reply
+	err := call(ctx, nc, subject, in, &reply)
+	return reply, err
+}
+
+func call(ctx context.Context, nc *nats.Conn, subject string, in, reply any) error {
 	data, err := json.Marshal(in)
 	if err != nil {
-		return pool.Reply{}, err
+		return err
 	}
 	msg, err := nc.RequestWithContext(ctx, subject, data)
 	if err != nil {
-		return pool.Reply{}, fmt.Errorf("the pool did not answer %s: %w", subject, err)
+		return fmt.Errorf("the pool did not answer %s: %w", subject, err)
 	}
-	var reply pool.Reply
-	if err := json.Unmarshal(msg.Data, &reply); err != nil {
-		return pool.Reply{}, fmt.Errorf("the pool's answer to %s is not a reply: %w", subject, err)
+	if err := json.Unmarshal(msg.Data, reply); err != nil {
+		return fmt.Errorf("the pool's answer to %s is not a reply: %w", subject, err)
 	}
-	return reply, nil
+	return nil
 }
