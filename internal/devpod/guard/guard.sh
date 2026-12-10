@@ -1,9 +1,8 @@
 # Runs on a dev pod as root. The session is idle while no program the work user started runs, apart from the names in
 # IGNORE (the harness, its servers, shells) and the look that `list` and `drop` run; any other program restarts the clock.
-# Idle for IDLE_S with nothing unpushed
-# (the look), it clears the lease marker, and the pod's watchdog removes the pod. Unpushed work, or a look that fails or
-# runs out of time, leaves the pod. Settings come from the environment: IDLE_S, WORK_USER, REPOS and IGNORE (words), and
-# for tests DIR, TICK, PROC_DIR, WORK_UID and LOOK_S.
+# Idle for IDLE_S with nothing unpushed (the look), it clears the lease marker, and the pod's watchdog removes the pod.
+# Unpushed work, or a look that fails or runs out of time, leaves the pod. Settings come from the environment: IDLE_S,
+# WORK_USER, REPOS and IGNORE (words), and for tests DIR, TICK, PROC_DIR, WORK_UID and LOOK_S.
 DIR=${DIR:-/var/lib/pod-pool}
 TICK=${TICK:-30}
 PROC_DIR=${PROC_DIR:-/proc}
