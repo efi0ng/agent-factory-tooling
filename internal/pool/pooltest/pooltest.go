@@ -37,9 +37,10 @@ func (c *Clock) Advance(d time.Duration) {
 	c.t = c.t.Add(d)
 }
 
-// Fake is a provider with no machines. Hold, when set, makes Rent wait for it (after telling Entered), so a test
-// decides when a rental ends.
+// Fake is a provider with no machines, called "fake" unless Label says otherwise. Hold, when set, makes Rent wait for it
+// (after telling Entered), so a test decides when a rental ends. ListErr and RemoveErr make those calls fail.
 type Fake struct {
+	Label   string
 	Price   float64
 	Hold    chan struct{}
 	Entered chan string
@@ -51,6 +52,12 @@ type Fake struct {
 	marks   map[string]time.Time
 	RentErr error
 	MarkErr error
+
+	ListErr    error
+	RemoveErr  error
+	lists      int
+	listWait   time.Duration
+	removeWait time.Duration
 }
 
 // NewFake is a provider whose pods cost price an hour.
@@ -58,7 +65,12 @@ func NewFake(price float64) *Fake {
 	return &Fake{Price: price, pods: map[string]bool{}, marks: map[string]time.Time{}}
 }
 
-func (f *Fake) Name() string { return "fake" }
+func (f *Fake) Name() string {
+	if f.Label != "" {
+		return f.Label
+	}
+	return "fake"
+}
 
 func (f *Fake) Rent(ctx context.Context, name string) (pool.Machine, error) {
 	if f.Entered != nil {
@@ -90,9 +102,14 @@ func (f *Fake) Add(name string) {
 }
 
 // List shows every pod, ours or not: the pool itself keeps to its prefix.
-func (f *Fake) List(context.Context) ([]string, error) {
+func (f *Fake) List(ctx context.Context) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.lists++
+	f.listWait = within(ctx)
+	if f.ListErr != nil {
+		return nil, f.ListErr
+	}
 	names := make([]string, 0, len(f.pods))
 	for name := range f.pods {
 		names = append(names, name)
@@ -101,9 +118,13 @@ func (f *Fake) List(context.Context) ([]string, error) {
 	return names, nil
 }
 
-func (f *Fake) Remove(_ context.Context, name string) error {
+func (f *Fake) Remove(ctx context.Context, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.removeWait = within(ctx)
+	if f.RemoveErr != nil {
+		return f.RemoveErr
+	}
 	if !f.pods[name] {
 		return errors.New("no such pod")
 	}
@@ -127,6 +148,28 @@ func (f *Fake) Unmark(_ context.Context, name string, _ pool.Machine) error {
 	defer f.mu.Unlock()
 	delete(f.marks, name)
 	return nil
+}
+
+// within is the time left to the context's deadline; 0 when it has none.
+func within(ctx context.Context) time.Duration {
+	if d, ok := ctx.Deadline(); ok {
+		return time.Until(d)
+	}
+	return 0
+}
+
+// Lists is how many times the provider was asked to list.
+func (f *Fake) Lists() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lists
+}
+
+// Waits is the time the last list and the last removal were given (0: no deadline), for a test of the pool's limits.
+func (f *Fake) Waits() (list, remove time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.listWait, f.removeWait
 }
 
 // Rented is how many pods were rented.

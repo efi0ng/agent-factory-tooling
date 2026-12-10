@@ -21,8 +21,12 @@ type pod struct {
 	Lease     string    `json:"lease"`      // hash of the holder's lease id; empty when unleased
 	LastLease string    `json:"last_lease"` // the lease that left it idle: the idle time is charged to it
 
-	ready    bool // rented and reachable; a pod still being rented is in memory only
-	removing bool // being removed: not granted meanwhile
+	// Removing marks a pod to be removed: never granted, and removed at the next list of its provider that answers.
+	// It is saved, so a restart keeps it.
+	Removing bool `json:"removing,omitempty"`
+
+	ready bool // rented and reachable; a pod still being rented is in memory only
+	busy  bool // a removal is in flight
 }
 
 func (p *pod) status() string {

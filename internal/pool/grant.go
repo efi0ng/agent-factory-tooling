@@ -49,7 +49,7 @@ func (p *Pool) Enqueue(in RequestIn) *Ticket {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		if in.RefuseIfFull && !p.canServeLocked() {
-			o := noPod("no pod is free and the pool is at its limit of %d", p.cfg.MaxPods)
+			o := noPod("no pod is free and the pool is at its limit of %d%s", p.cfg.MaxPods, p.downNoteLocked())
 			o.reply.Full = true
 			w.done <- o
 			return t
@@ -101,7 +101,7 @@ func (p *Pool) answer(ctx context.Context, o outcome) Reply {
 	if err := prov.Mark(ctx, pd.Name, machine, expires); err != nil {
 		p.log.Error("cannot mark a pod; removing it", "pod", pd.Name, "err", err)
 		p.mu.Lock()
-		pd.removing = true
+		pd.Removing = true
 		p.endLeaseLocked(o.hash, p.now())
 		p.mu.Unlock()
 		p.removePod(ctx, pd.Name)
@@ -139,11 +139,11 @@ func (p *Pool) dispatchLocked() {
 }
 
 // canServeLocked is whether one more request, behind those already waiting, gets a pod without waiting for a release:
-// an idle pod, a rental under way, or room under max_pods to rent one.
+// an idle pod (not one of a provider that is down), a rental under way, or room under max_pods to rent one.
 func (p *Pool) canServeLocked() bool {
 	supply := p.cfg.MaxPods - len(p.pods)
 	for _, pd := range p.pods {
-		if !pd.ready || (!pd.removing && pd.Lease == "") {
+		if !pd.ready || (!pd.Removing && pd.Lease == "" && !p.downLocked(pd.Provider)) {
 			supply++
 		}
 	}
@@ -153,7 +153,7 @@ func (p *Pool) canServeLocked() bool {
 func (p *Pool) oldestIdleLocked() *pod {
 	var idle []*pod
 	for _, pd := range p.pods {
-		if pd.ready && !pd.removing && pd.Lease == "" {
+		if pd.ready && !pd.Removing && pd.Lease == "" && !p.downLocked(pd.Provider) {
 			idle = append(idle, pd)
 		}
 	}
@@ -208,7 +208,15 @@ func (p *Pool) rent(name string) {
 		machine Machine
 		by      Provider
 	)
+	p.mu.Lock()
+	var up []Provider // a rental needs the list to find and remove the pod, so a provider that is down is skipped
 	for _, prov := range p.providers {
+		if !p.downLocked(prov.Name()) {
+			up = append(up, prov)
+		}
+	}
+	p.mu.Unlock()
+	for _, prov := range up {
 		m, err := prov.Rent(p.ctx, name)
 		if err == nil {
 			machine, by = m, prov
@@ -223,7 +231,7 @@ func (p *Pool) rent(name string) {
 		if len(p.waiters) > 0 { // the oldest request was the one this rental was for
 			w := p.waiters[0]
 			p.waiters = p.waiters[1:]
-			w.done <- noPod("no provider could rent a pod")
+			w.done <- noPod("no provider could rent a pod%s", p.downNoteLocked())
 		}
 	} else {
 		pd := p.pods[name]

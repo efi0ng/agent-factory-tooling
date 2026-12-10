@@ -64,7 +64,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) (st
 		if err != nil {
 			return 0, fmt.Errorf("%s could not be reached (%s %s): %w", c.Service, method, path, cleanURL(err))
 		}
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusTooManyRequests && attempt < tries {
 			wait := defWait
@@ -79,7 +79,13 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) (st
 		if resp.StatusCode >= 300 {
 			return resp.StatusCode, fmt.Errorf("%s refused %s %s: %d %s", c.Service, method, path, resp.StatusCode, snippet(raw))
 		}
-		if out != nil && len(raw) > 0 {
+		if readErr != nil { // a body cut off (the caller's deadline) must not read as an empty answer
+			return resp.StatusCode, fmt.Errorf("%s answered %s %s but the answer was cut off: %w", c.Service, method, path, readErr)
+		}
+		if out != nil {
+			if len(raw) == 0 {
+				return resp.StatusCode, fmt.Errorf("%s answered %s %s with nothing", c.Service, method, path)
+			}
 			if err := json.Unmarshal(raw, out); err != nil {
 				return resp.StatusCode, fmt.Errorf("%s answered %s %s with something unreadable", c.Service, method, path)
 			}

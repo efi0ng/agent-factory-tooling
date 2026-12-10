@@ -56,9 +56,7 @@ func serve(args []string, _, errs io.Writer) error {
 		return err
 	}
 	defer p.Wait()
-	if err := p.Sweep(ctx); err != nil {
-		return err
-	}
+	p.Sweep(ctx)
 	unserve, err := p.Serve(nc)
 	if err != nil {
 		return err

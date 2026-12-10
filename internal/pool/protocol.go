@@ -97,11 +97,21 @@ type Cost struct {
 }
 
 // ListReply is `pods.list`, read by monitors (`pod-pool list --json` prints the same). Box changes with every new box.
+//
+// FailedProviders names each provider the pool has stopped using because its list failed, sorted by name. The field is
+// optional, so the protocol version stays: a reader that predates it ignores it.
 type ListReply struct {
-	Protocol int       `json:"protocol"`
-	Box      string    `json:"box"`
-	Error    string    `json:"error,omitempty"`
-	Pods     []PodView `json:"pods"`
+	Protocol        int              `json:"protocol"`
+	Box             string           `json:"box"`
+	Error           string           `json:"error,omitempty"`
+	Pods            []PodView        `json:"pods"`
+	FailedProviders []FailedProvider `json:"failed_providers,omitempty"`
+}
+
+// FailedProvider is a provider that is down and why.
+type FailedProvider struct {
+	Provider string `json:"provider"`
+	Error    string `json:"error"`
 }
 
 // PodView is one pod in a listing. Leased never carries the lease id.

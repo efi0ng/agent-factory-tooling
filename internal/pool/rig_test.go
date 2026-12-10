@@ -36,12 +36,13 @@ const price = 1.2
 
 var testConfig = pool.Config{Prefix: "pool-", MaxPods: 2, LeaseMinutes: 25, IdleMinutes: 5, BackstopMinutes: 15}
 
-// rig is a pool on an in-process broker with a fake provider and a clock moved by hand.
+// rig is a pool on an in-process broker with two fake providers (fake, tried first, and other) and a clock moved by hand.
 type rig struct {
 	t     *testing.T
 	ctx   context.Context
 	pool  *pool.Pool
 	fake  *pooltest.Fake
+	other *pooltest.Fake
 	clock *pooltest.Clock
 	nc    *nats.Conn
 	js    jetstream.JetStream
@@ -56,7 +57,8 @@ func newRig(t *testing.T, cfg pool.Config) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &rig{t: t, fake: pooltest.NewFake(price), clock: pooltest.NewClock(), nc: nc, js: js, logs: &lockedBuffer{}}
+	r := &rig{t: t, fake: pooltest.NewFake(price), other: pooltest.NewFake(price), clock: pooltest.NewClock(), nc: nc, js: js, logs: &lockedBuffer{}}
+	r.other.Label = "other"
 	r.open(cfg)
 	return r
 }
@@ -65,7 +67,7 @@ func newRig(t *testing.T, cfg pool.Config) *rig {
 func (r *rig) open(cfg pool.Config) {
 	r.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	p, err := pool.Open(ctx, pool.Options{Config: cfg, Providers: []pool.Provider{r.fake}, JS: r.js, Now: r.clock.Now,
+	p, err := pool.Open(ctx, pool.Options{Config: cfg, Providers: []pool.Provider{r.fake, r.other}, JS: r.js, Now: r.clock.Now,
 		Log: slog.New(slog.NewTextHandler(r.logs, nil))})
 	if err != nil {
 		cancel()

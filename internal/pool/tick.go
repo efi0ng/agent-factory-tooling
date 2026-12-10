@@ -2,7 +2,7 @@ package pool
 
 import (
 	"context"
-	"fmt"
+	"sort"
 	"time"
 )
 
@@ -26,9 +26,10 @@ func (p *Pool) Run(ctx context.Context) {
 	}
 }
 
-// Tick does what time asks: a provider's list is compared with the records, requests past their wait limit get "no pod", leases not renewed in time end, and an
-// unleased pod idle past the idle time plus the backstop is removed (the backstop for a pod whose own watchdog failed;
-// never a leased pod).
+// Tick does what time asks: each provider whose wait is over is listed and compared with the records, requests past
+// their wait limit get "no pod", leases not renewed in time end, and an unleased pod idle past the idle time plus the
+// backstop is removed (the backstop for a pod whose own watchdog failed; never a leased pod, never a pod of a provider
+// that is down).
 func (p *Pool) Tick(ctx context.Context) {
 	now := p.now()
 	var ended, stale []*pod
@@ -39,7 +40,7 @@ func (p *Pool) Tick(ctx context.Context) {
 			kept = append(kept, w)
 			continue
 		}
-		w.done <- noPod("no pod within %d s", w.req.WaitS)
+		w.done <- noPod("no pod within %d s%s", w.req.WaitS, p.downNoteLocked())
 	}
 	p.waiters = kept
 	for hash, l := range p.leases {
@@ -54,30 +55,29 @@ func (p *Pool) Tick(ctx context.Context) {
 		}
 	}
 	for _, pd := range p.pods {
-		if pd.ready && !pd.removing && pd.Lease == "" && !pd.IdleSince.IsZero() && now.Sub(pd.IdleSince) >= p.cfg.removeAfter() {
-			pd.removing = true
+		if pd.ready && !pd.Removing && pd.Lease == "" && !p.downLocked(pd.Provider) && !pd.IdleSince.IsZero() && now.Sub(pd.IdleSince) >= p.cfg.removeAfter() {
+			pd.Removing = true
 			stale = append(stale, pd)
 		}
 	}
 	p.dispatchLocked()
-	reconcile := now.Sub(p.reconciled) >= reconcileEvery
-	if reconcile {
-		p.reconciled = now
-	}
-	p.mu.Unlock()
-	if reconcile {
-		for _, prov := range p.providers {
-			if _, err := p.reconcile(ctx, prov); err != nil {
-				p.log.Warn("cannot list a provider's pods", "err", err)
-			}
+	var due []Provider
+	for _, prov := range p.providers {
+		if h := p.health[prov.Name()]; !now.Before(h.next) {
+			h.next = now.Add(reconcileEvery) // until its list is recorded
+			due = append(due, prov)
 		}
 	}
+	p.mu.Unlock()
 	for _, pd := range ended {
 		p.unmark(ctx, pd)
 	}
 	for _, pd := range stale {
 		p.log.Info("removing a pod idle past the backstop", "pod", pd.Name)
 		p.removePod(ctx, pd.Name)
+	}
+	for _, prov := range due {
+		p.reconcile(ctx, prov)
 	}
 }
 
@@ -91,25 +91,41 @@ func (p *Pool) settlingLocked(hash string) bool {
 	return false
 }
 
-// removePod removes a pod through its provider, and forgets it once that worked. A failure leaves it recorded, no longer
-// being removed, so the next Tick tries again once it is idle long enough.
+// removePod removes a pod through its provider and forgets it once that worked. It leaves a pod whose removal failed
+// recorded, marked and saved: it is never granted, and the next list of its provider that answers removes it again. A
+// pod already being removed, or gone, is left alone.
 func (p *Pool) removePod(ctx context.Context, name string) {
 	p.mu.Lock()
 	pd := p.pods[name]
-	p.mu.Unlock()
-	if pd == nil {
+	if pd == nil || pd.busy {
+		p.mu.Unlock()
 		return
 	}
-	err := p.byName[pd.Provider].Remove(ctx, name)
+	pd.busy = true
+	p.mu.Unlock()
+	err := p.removeThrough(ctx, p.byName[pd.Provider], name)
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	pd.busy = false
 	if err != nil {
-		pd.removing = false
 		p.log.Error("cannot remove a pod", "pod", name, "err", err)
+		if p.pods[name] == pd {
+			pd.Removing = true
+			p.savePod(pd)
+		}
 		return
 	}
-	p.forgetLocked(pd)
+	if p.pods[name] == pd {
+		p.forgetLocked(pd)
+	}
 	p.dispatchLocked() // the room it leaves may go to a waiting request
+}
+
+// removeThrough is one removal a provider gets providerWait for.
+func (p *Pool) removeThrough(ctx context.Context, prov Provider, name string) error {
+	ctx, cancel := context.WithTimeout(ctx, providerWait)
+	defer cancel()
+	return prov.Remove(ctx, name)
 }
 
 // forgetLocked drops a pod that is gone, ending its lease and settling its idle charge.
@@ -126,58 +142,79 @@ func (p *Pool) forgetLocked(pd *pod) {
 // reconcileEvery is how often Tick compares its records with the providers.
 const reconcileEvery = 15 * time.Second
 
-// reconcile asks a provider for its pods and forgets each recorded pod it no longer lists (its own watchdog removed
-// it): such a pod is never granted. It returns the listed names with the pool's prefix that it has no record of. Only
-// pods ready before the listing began are judged: one that became ready meanwhile may be missing from an older list.
-func (p *Pool) reconcile(ctx context.Context, prov Provider) ([]string, error) {
+// reconcile lists one provider's pods, records whether it answered, and when it did compares the list with the records:
+// it forgets each recorded pod the provider no longer lists (its own watchdog removed it: such a pod is never granted),
+// and removes through that provider each listed pod with the pool's prefix that has no record here, and each recorded
+// pod marked for removal. A failed list changes no record. Only pods ready before the listing began are judged as
+// gone: one that became ready meanwhile may be missing from an older list.
+func (p *Pool) reconcile(ctx context.Context, prov Provider) {
+	name := prov.Name()
 	p.mu.Lock()
 	before := map[string]bool{}
 	for _, pd := range p.pods {
-		if pd.Provider == prov.Name() && pd.ready {
+		if pd.Provider == name && pd.ready {
 			before[pd.Name] = true
 		}
 	}
 	p.mu.Unlock()
-	names, err := prov.List(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", prov.Name(), err)
-	}
-	listed := map[string]bool{}
-	var unknown []string
+	names, err := p.listThrough(ctx, prov)
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	for _, name := range names {
-		listed[name] = true
-		if p.ours(name) && p.pods[name] == nil {
-			unknown = append(unknown, name)
+	if err != nil {
+		if ctx.Err() == nil { // not a stop of the pool
+			p.recordLocked(name, err)
+		}
+		p.mu.Unlock()
+		return
+	}
+	p.recordLocked(name, nil)
+	listed := map[string]bool{}
+	var unknown, marked []string
+	for _, n := range names {
+		listed[n] = true
+		// A pod being rented is a record whichever provider lists it; a ready record at another provider is not one here.
+		if rec := p.pods[n]; p.ours(n) && (rec == nil || (rec.ready && rec.Provider != name)) {
+			unknown = append(unknown, n)
 		}
 	}
-	for name := range before {
-		if pd := p.pods[name]; pd != nil && !listed[name] {
-			p.log.Warn("a recorded pod is gone from its provider", "pod", name)
+	for n := range before {
+		if pd := p.pods[n]; pd != nil && !listed[n] {
+			p.log.Warn("a recorded pod is gone from its provider", "pod", n)
 			p.forgetLocked(pd)
 		}
 	}
-	p.dispatchLocked()
-	return unknown, nil
-}
-
-// Sweep is the start-up check against the providers: a pod with the pool's prefix that it has no record of is removed
-// (its records are lost with each new box), and a record of a pod the provider no longer lists is dropped. Nothing
-// whose name lacks the prefix is touched.
-func (p *Pool) Sweep(ctx context.Context) error {
-	for _, prov := range p.providers {
-		unknown, err := p.reconcile(ctx, prov)
-		if err != nil {
-			return err
-		}
-		for _, name := range unknown {
-			if err := prov.Remove(ctx, name); err != nil {
-				p.log.Error("cannot remove an unknown pod", "pod", name, "err", err)
-				continue
-			}
-			p.log.Info("removed a pod with no record", "pod", name)
+	for n, pd := range p.pods {
+		if pd.Provider == name && pd.Removing && listed[n] {
+			marked = append(marked, n)
 		}
 	}
-	return nil
+	p.dispatchLocked()
+	p.mu.Unlock()
+	sort.Strings(unknown)
+	sort.Strings(marked)
+	for _, n := range unknown {
+		if err := p.removeThrough(ctx, prov, n); err != nil {
+			p.log.Error("cannot remove an unknown pod", "pod", n, "err", err)
+			continue
+		}
+		p.log.Info("removed a pod with no record", "pod", n)
+	}
+	for _, n := range marked {
+		p.removePod(ctx, n)
+	}
+}
+
+func (p *Pool) listThrough(ctx context.Context, prov Provider) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, providerWait)
+	defer cancel()
+	return prov.List(ctx)
+}
+
+// Sweep is the start-up check against the providers: it lists each one at once, so the pods of the pool's prefix that
+// it has no record of are removed (its records are lost with each new box) and the records of pods a provider no longer
+// lists are dropped. A provider that fails is only noted: the pool serves with the others. Nothing whose name lacks the
+// prefix is touched.
+func (p *Pool) Sweep(ctx context.Context) {
+	for _, prov := range p.providers {
+		p.reconcile(ctx, prov)
+	}
 }
