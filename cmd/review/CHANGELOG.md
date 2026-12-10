@@ -1,5 +1,9 @@
 # review changelog
 
+## 0.7.4
+
+No change in behaviour: the pool package it shares with `pod-pool` gained dev pods and CPU pods.
+
 ## 0.7.3
 
 Nothing changes for this tool: it shares the pod pool package, which changed for pod-pool.
