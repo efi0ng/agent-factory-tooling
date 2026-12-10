@@ -64,23 +64,32 @@ func list(args []string, out, errs io.Writer) error {
 		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%.2f\t%.2f\t%s\n", p.Name, p.Provider, p.Status,
 			time.Duration(p.AgeS)*time.Second, time.Duration(p.IdleS)*time.Second, p.CostPerHour, p.Cost, holder)
 	}
-	return table.Flush()
+	if err := table.Flush(); err != nil {
+		return err
+	}
+	for _, f := range reply.FailedProviders {
+		fmt.Fprintf(out, "provider %s is down: %s\n", f.Provider, f.Error)
+	}
+	return nil
 }
 
-// listProviders prints the pool's pods as the providers list them: what is left to see when the service is down.
+// listProviders prints the pool's pods as the providers list them: what is left to see when the service is down. It
+// prints what every provider that answers lists, then fails naming those that did not.
 func listProviders(cfg pool.Config, out, errs io.Writer) error {
 	provs, err := buildProviders(cfg, false, slog.New(slog.NewTextHandler(errs, nil)))
 	if err != nil {
 		return err
 	}
+	var failed []error
 	for _, prov := range provs {
 		names, err := pool.Ours(context.Background(), prov, cfg.Prefix)
 		if err != nil {
-			return err
+			failed = append(failed, err)
+			continue
 		}
 		for _, name := range names {
 			fmt.Fprintf(out, "%s\t%s\n", name, prov.Name())
 		}
 	}
-	return nil
+	return errors.Join(failed...)
 }

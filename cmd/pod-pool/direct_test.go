@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -47,5 +48,26 @@ func TestListAndSweepUseOnlyTheProvidersAndOnlyThePrefix(t *testing.T) {
 		if !fake.Has(name) {
 			t.Errorf("%s was removed", name)
 		}
+	}
+}
+
+// Claim: `list --provider` prints every provider that answers, then fails naming the one that did not.
+func TestListProviderPrintsWhatAnswersThenFailsNamingTheRest(t *testing.T) {
+	bad, good := pooltest.NewFake(1), pooltest.NewFake(1)
+	bad.Label, good.Label = "bad", "good"
+	bad.ListErr = errors.New("boom")
+	good.Add("x-review-1")
+	was := buildProviders
+	buildProviders = func(pool.Config, bool, *slog.Logger) ([]pool.Provider, error) { return []pool.Provider{bad, good}, nil }
+	t.Cleanup(func() { buildProviders = was })
+	config := filepath.Join(t.TempDir(), "pool.toml")
+	text := "prefix = \"x-review-\"\nmax_pods = 2\nlease_minutes = 25\nidle_minutes = 5\nbackstop_minutes = 15\n"
+	if err := os.WriteFile(config, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errs bytes.Buffer
+	code := run([]string{"list", "--config", config, "--provider"}, &out, &errs)
+	if code == 0 || out.String() != "x-review-1\tgood\n" || !strings.Contains(errs.String(), "bad: boom") {
+		t.Fatalf("exit %d, out %q, errs %q", code, out.String(), errs.String())
 	}
 }

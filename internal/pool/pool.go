@@ -45,7 +45,7 @@ type Pool struct {
 	leases  map[string]*lease // by the hash of the lease id
 	waiters []*waiter         // arrival order
 
-	reconciled time.Time // when Tick last compared the records with the providers
+	health map[string]*health // by provider name
 }
 
 // Open makes the bucket on first use and loads what it holds.
@@ -66,8 +66,10 @@ func Open(ctx context.Context, o Options) (*Pool, error) {
 	if p.log == nil {
 		p.log = slog.New(slog.DiscardHandler)
 	}
+	p.health = map[string]*health{}
 	for _, prov := range o.Providers {
 		p.byName[prov.Name()] = prov
+		p.health[prov.Name()] = &health{}
 	}
 	var err error
 	if p.store, err = openStore(ctx, o.JS); err != nil {

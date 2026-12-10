@@ -26,6 +26,7 @@ func (p *Pool) List(in ListIn) ListReply {
 		}
 		out.Pods = append(out.Pods, v)
 	}
+	out.FailedProviders = p.failedLocked()
 	sort.Slice(out.Pods, func(i, j int) bool { return out.Pods[i].Name < out.Pods[j].Name })
 	return out
 }

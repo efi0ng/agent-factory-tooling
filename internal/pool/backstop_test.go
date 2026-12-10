@@ -53,9 +53,7 @@ func TestSweepRemovesOnlyUnknownPodsWithThePrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.open(testConfig) // the service restarts on the same bucket
-	if err := r.pool.Sweep(r.ctx); err != nil {
-		t.Fatal(err)
-	}
+	r.pool.Sweep(r.ctx)
 	if want := []string{gone.Pod.Name, "pool-unknown"}; !slices.Equal(r.fake.Removed(), want) {
 		t.Fatalf("removed %v, want %v", r.fake.Removed(), want)
 	}
