@@ -92,7 +92,7 @@ func (s *session) workShell(script string) string {
 	if u == "" {
 		return s.shell(script)
 	}
-	return "setpriv --reuid=" + u + " --regid=" + u + " --init-groups env HOME=\"$(getent passwd " + u + " | cut -d: -f6)\" USER=" + u + " LOGNAME=" + u + " " + s.shell(script)
+	return podssh.AsUser(u, s.shell(script))
 }
 
 // handOver gives the work user a file the review uploaded after setup (setup gave it everything before).

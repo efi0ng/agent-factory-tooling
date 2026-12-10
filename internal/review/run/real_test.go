@@ -74,7 +74,7 @@ esac
 echo '{"type":"message_end","message":{"role":"assistant","usage":{"input":10,"output":5,"cost":{"total":0.01}}}}'`
 	deps := r.deps()
 	deps.Dial = func(pool.PodAccess) run.Pod {
-		return run.SSHPod{Client: client, Target: podssh.Target{Address: server.Address, Port: server.Port, User: "root"}, HostKey: server.HostKey}
+		return podssh.Pod{Client: client, Target: podssh.Target{Address: server.Address, Port: server.Port, User: "root"}, HostKey: server.HostKey}
 	}
 	if code := run.Run(context.Background(), deps, r.job); code != run.ExitRan {
 		t.Fatalf("exit %d: %s", code, r.output())

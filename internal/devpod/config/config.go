@@ -1,0 +1,156 @@
+// Package config is the project's dev-pod file: who the pod's session is, what is set up on it and which files it is
+// given. Every value is the project's to give (nothing has a default), unknown keys are refused, and no secret is ever
+// in the file: a secret file names the environment variable that holds its text.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/BurntSushi/toml"
+)
+
+// Harnesses are the sessions a pod can be brought up for.
+var Harnesses = []string{"claude", "pi", "opencode"}
+
+// Config is the dev-pod file.
+type Config struct {
+	SSHKeyFile     string       `toml:"ssh_key_file"`      // the caller's own private key, made when missing; its public key goes on the pod
+	PoolSSHKeyFile string       `toml:"pool_ssh_key_file"` // the pool's private key: `up` logs in with it first, as root (it is the only key a new pod holds)
+	WorkUser       string       `toml:"work_user"`         // the pod user the session runs as: never root
+	WaitMinutes    int          `toml:"wait_minutes"`      // how long `up` waits for a pod
+	IdleMinutes    int          `toml:"idle_minutes"`      // idle this long with nothing unpushed, and the pod goes
+	Repos          []string     `toml:"repos"`             // absolute paths on the pod; the look reads each and all its worktrees
+	IdleIgnore     []string     `toml:"idle_ignore"`       // names of the work user's programs that are no work: the harness, its servers, shells
+	SetupSeconds   int          `toml:"setup_seconds"`
+	UpdateSeconds  int          `toml:"update_seconds"` // with `--latest`
+	Commands       Commands     `toml:"commands"`
+	SecretFiles    []SecretFile `toml:"secret_files"`
+	Pool           Pool         `toml:"pool"`
+}
+
+// Commands run on the pod as the work user, with bash. A command's own failure is a nonzero exit.
+type Commands struct {
+	Setup  string            `toml:"setup"`  // makes the pod ready: the clone, the settings, the folders
+	Update map[string]string `toml:"update"` // for `--latest`: one command for each harness it can bring up
+}
+
+// SecretFile is a key the caller holds in an environment variable, uploaded to File on the pod (mode 600, owned by the
+// work user, never on a command line).
+type SecretFile struct {
+	Env  string `toml:"env"`
+	File string `toml:"file"` // an absolute path on the pod
+}
+
+// Pool is how to reach the pod pool's broker: the agents' login (request, release) and the monitor's (list).
+type Pool struct {
+	URL                    string `toml:"url"`
+	CredentialsFile        string `toml:"credentials_file"`
+	MonitorCredentialsFile string `toml:"monitor_credentials_file"`
+}
+
+var (
+	nameRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	progRe = regexp.MustCompile(`^[A-Za-z0-9._+-]+$`)
+	envRe  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	pathRe = regexp.MustCompile(`^/[A-Za-z0-9._/-]+$`)
+)
+
+// Load reads a dev-pod file and refuses unknown keys and missing or unusable values.
+func Load(path string) (Config, error) {
+	var c Config
+	meta, err := toml.DecodeFile(path, &c)
+	if err != nil {
+		return Config{}, err
+	}
+	if keys := meta.Undecoded(); len(keys) > 0 {
+		return Config{}, fmt.Errorf("%s: unknown key %s", path, keys[0])
+	}
+	if err := c.Validate(); err != nil {
+		return Config{}, fmt.Errorf("%s: %w", path, err)
+	}
+	return c, nil
+}
+
+// Validate names the first value that is missing or not usable.
+func (c Config) Validate() error {
+	for name, v := range map[string]string{"ssh_key_file": c.SSHKeyFile, "pool_ssh_key_file": c.PoolSSHKeyFile, "work_user": c.WorkUser,
+		"commands.setup": c.Commands.Setup, "pool.url": c.Pool.URL, "pool.credentials_file": c.Pool.CredentialsFile,
+		"pool.monitor_credentials_file": c.Pool.MonitorCredentialsFile} {
+		if v == "" {
+			return fmt.Errorf("%s is needed", name)
+		}
+	}
+	for name, v := range map[string]int{"wait_minutes": c.WaitMinutes, "idle_minutes": c.IdleMinutes, "setup_seconds": c.SetupSeconds, "update_seconds": c.UpdateSeconds} {
+		if v <= 0 {
+			return fmt.Errorf("%s is needed and must be above 0", name)
+		}
+	}
+	if !nameRe.MatchString(c.WorkUser) || c.WorkUser == "root" {
+		return errors.New("work_user is a user name (letters, digits, . _ -), never root")
+	}
+	if len(c.Repos) == 0 {
+		return errors.New("repos is needed: the repositories the look reads")
+	}
+	for _, r := range c.Repos {
+		if !pathRe.MatchString(r) || strings.Contains(r, "..") {
+			return fmt.Errorf("repos: %q is not an absolute plain path on the pod (letters, digits, . _ - and /, no ..)", r)
+		}
+	}
+	for _, n := range c.IdleIgnore {
+		if !progRe.MatchString(n) {
+			return fmt.Errorf("idle_ignore: %q is not a program name", n)
+		}
+	}
+	for h := range c.Commands.Update {
+		if !Known(h) {
+			return fmt.Errorf("commands.update.%s: not a harness (%s)", h, strings.Join(Harnesses, ", "))
+		}
+	}
+	return c.validateSecretFiles()
+}
+
+func (c Config) validateSecretFiles() error {
+	envs, files := map[string]bool{}, map[string]bool{}
+	for i, f := range c.SecretFiles {
+		switch {
+		case !envRe.MatchString(f.Env) || !pathRe.MatchString(f.File) || strings.Contains(f.File, ".."):
+			return fmt.Errorf("secret_files[%d]: env is a variable name and file an absolute plain path on the pod (letters, digits, . _ - and /, no ..)", i)
+		case envs[f.Env] || files[f.File]:
+			return fmt.Errorf("secret_files[%d]: %s or %s is used twice", i, f.Env, f.File)
+		}
+		envs[f.Env], files[f.File] = true, true
+	}
+	return nil
+}
+
+// Known is whether a harness is one a pod can be brought up for.
+func Known(harness string) bool {
+	for _, h := range Harnesses {
+		if h == harness {
+			return true
+		}
+	}
+	return false
+}
+
+// SafeName is whether a plan can be part of a pod's name and a shell word.
+func SafeName(s string) bool { return nameRe.MatchString(s) }
+
+func (c Config) Wait() time.Duration { return time.Duration(c.WaitMinutes) * time.Minute }
+func (c Config) Idle() time.Duration { return time.Duration(c.IdleMinutes) * time.Minute }
+
+// Path is a file name of this machine with a leading "~" expanded.
+func Path(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, p[1:])
+		}
+	}
+	return p
+}
