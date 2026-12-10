@@ -4,13 +4,13 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/md5"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -36,22 +36,24 @@ type bucketAPI interface {
 }
 
 // jobServer answers token requests and the jobs' link and written subjects, and the broker's auth callout. State
-// is in memory only: the signing key is made at start, so tokens from before a restart are dead anyway.
+// is in memory only, except the token-signing key, which may rest in a file so a restart keeps every live token good.
 type jobServer struct {
-	nc     *nats.Conn
-	prefix string // folder prefix, no trailing "/"
-	kinds  map[string]bool
-	tag    string
-	issuer nkeys.KeyPair
-	pub    ed25519.PublicKey
-	priv   ed25519.PrivateKey
-	bucket func() (bucketAPI, error) // reads the bucket key from the secrets files at each call
-	keys   authKeyMaker
-	now    func() time.Time
-	logf   func(format string, args ...any)
-	mu     sync.Mutex
-	issued map[string]issuedJob
-	events map[string]recordedEvent // the last written event relayed for each key (Decision 7); lost with a restart, like the tokens
+	nc          *nats.Conn
+	prefix      string // folder prefix, no trailing "/"
+	kinds       map[string]bool
+	reportKinds map[string]bool // kinds that only report: no folder, no upload link
+	tag         string
+	issuer      nkeys.KeyPair
+	pub         ed25519.PublicKey
+	priv        ed25519.PrivateKey
+	bucket      func() (bucketAPI, error) // reads the bucket key from the secrets files at each call
+	keys        authKeyMaker
+	now         func() time.Time
+	logf        func(format string, args ...any)
+	mu          sync.Mutex
+	issued      map[string]issuedJob
+	events      map[string]recordedEvent // the last written event relayed for each key (Decision 7); lost with a restart
+	reports     map[string]storedReport  // the last report of each job; lost with a restart
 }
 
 type issuedJob struct {
@@ -60,21 +62,29 @@ type issuedJob struct {
 	exp    time.Time
 }
 
-func newJobServer(nc *nats.Conn, issuer nkeys.KeyPair, prefix string, kinds []string, tag string, bucket func() (bucketAPI, error), keys authKeyMaker) (*jobServer, error) {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		return nil, err
-	}
-	s := &jobServer{nc: nc, prefix: strings.Trim(prefix, "/"), kinds: map[string]bool{}, tag: tag, issuer: issuer, pub: pub, priv: priv,
-		bucket: bucket, keys: keys, now: time.Now, logf: func(string, ...any) {}, issued: map[string]issuedJob{}, events: map[string]recordedEvent{}}
+// newJobServer serves kinds with a folder each and reportKinds that only report; priv signs the tokens.
+func newJobServer(nc *nats.Conn, issuer nkeys.KeyPair, prefix string, kinds, reportKinds []string, tag string, priv ed25519.PrivateKey, bucket func() (bucketAPI, error), keys authKeyMaker) *jobServer {
+	s := &jobServer{nc: nc, prefix: strings.Trim(prefix, "/"), kinds: map[string]bool{}, reportKinds: map[string]bool{}, tag: tag, issuer: issuer,
+		pub: priv.Public().(ed25519.PublicKey), priv: priv, bucket: bucket, keys: keys, now: time.Now, logf: func(string, ...any) {},
+		issued: map[string]issuedJob{}, events: map[string]recordedEvent{}, reports: map[string]storedReport{}}
 	for _, k := range kinds {
 		s.kinds[k] = true
 	}
-	return s, nil
+	for _, k := range reportKinds {
+		s.reportKinds[k] = true
+	}
+	return s
 }
 
+// folderOf is the write folder of a job; "" for a kind that only reports.
 func (s *jobServer) folderOf(kind, id string) (string, bool) {
-	if !s.kinds[kind] || !validID(id) {
+	if !validID(id) {
+		return "", false
+	}
+	if s.reportKinds[kind] {
+		return "", true
+	}
+	if !s.kinds[kind] {
 		return "", false
 	}
 	return s.prefix + "/" + kind + "/" + id + "/", true
@@ -84,6 +94,7 @@ func (s *jobServer) folderOf(kind, id string) (string, bool) {
 func (s *jobServer) start() error {
 	for subject, handler := range map[string]nats.MsgHandler{
 		subjectCallout: s.callout, subjectTokenRequest: s.tokenRequest, subjectJobLink: s.link, subjectJobWritten: s.written, subjectLookup: s.lookup,
+		subjectJobReport: s.report, subjectReports: s.listReports,
 	} {
 		if _, err := s.nc.Subscribe(subject, handler); err != nil {
 			return err
@@ -160,16 +171,18 @@ func (s *jobServer) issue(req tokenRequest) reply {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), callLimit)
 	defer cancel()
-	bucket, err := s.bucket()
-	if err != nil {
-		return refusal("the bucket is not reachable: %v", err)
-	}
-	objects, err := bucket.List(ctx, folder)
-	if err != nil {
-		return refusal("the job's folder cannot be checked")
-	}
-	if len(objects) > 0 {
-		return refusal("the job's folder already holds objects")
+	if folder != "" {
+		bucket, err := s.bucket()
+		if err != nil {
+			return refusal("the bucket is not reachable: %v", err)
+		}
+		objects, err := bucket.List(ctx, folder)
+		if err != nil {
+			return refusal("the job's folder cannot be checked")
+		}
+		if len(objects) > 0 {
+			return refusal("the job's folder already holds objects")
+		}
 	}
 	key, err := s.keys.NewKey(ctx, s.tag, "cistore job "+req.Job, life)
 	if err != nil {
@@ -192,6 +205,9 @@ func (s *jobServer) jobOf(subject string) (id string, j issuedJob, why string) {
 	j, ok := s.issued[parts[2]]
 	if !ok || !s.now().Before(j.exp) {
 		return "", j, "no live token for this job"
+	}
+	if j.folder == "" {
+		return "", j, "this job only reports"
 	}
 	return parts[2], j, ""
 }
@@ -360,7 +376,12 @@ func (a *app) serveUntil(ctx context.Context, args []string) error {
 		return err
 	}
 	sv := cfg.Serve
-	if cfg.Broker.URL == "" || sv.IssuerSeedFile == "" || sv.FolderPrefix == "" || len(sv.Kinds) == 0 || sv.PodTag == "" || sv.ClientID == "" || sv.ClientSecret == "" {
+	for _, k := range sv.ReportKinds {
+		if slices.Contains(sv.Kinds, k) {
+			return usageErr("config: the kind %s is in both kinds and report_kinds", k)
+		}
+	}
+	if cfg.Broker.URL == "" || sv.IssuerSeedFile == "" || sv.FolderPrefix == "" || len(sv.Kinds)+len(sv.ReportKinds) == 0 || sv.PodTag == "" || sv.ClientID == "" || sv.ClientSecret == "" {
 		return usageErr("config: serve needs [broker] url and [serve] issuer_seed_file, folder_prefix, kinds, pod_tag, client_id and client_secret")
 	}
 	seed, err := os.ReadFile(secretfile.Paths(sv.IssuerSeedFile, a.environ, a.home)[0])
@@ -372,6 +393,10 @@ func (a *app) serveUntil(ctx context.Context, args []string) error {
 		return usageErr("the issuer seed file does not hold a seed")
 	}
 	creds, err := a.readLogin(cfg.Broker.ServeCredentials)
+	if err != nil {
+		return err
+	}
+	signing, err := a.signingKey(sv.TokenKeyFile)
 	if err != nil {
 		return err
 	}
@@ -396,10 +421,7 @@ func (a *app) serveUntil(ctx context.Context, args []string) error {
 		return fmt.Errorf("the broker refused the connection")
 	}
 	defer nc.Close()
-	s, err := newJobServer(nc, issuer, sv.FolderPrefix, sv.Kinds, sv.PodTag, bucket, keys)
-	if err != nil {
-		return err
-	}
+	s := newJobServer(nc, issuer, sv.FolderPrefix, sv.Kinds, sv.ReportKinds, sv.PodTag, signing, bucket, keys)
 	s.logf = func(format string, args ...any) { fmt.Fprintf(a.errs, "cistore serve: "+format+"\n", args...) }
 	if err := s.start(); err != nil {
 		return fmt.Errorf("serve: cannot subscribe")

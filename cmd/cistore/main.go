@@ -33,6 +33,7 @@ const usage = `usage: cistore <command> [args] [--config FILE] [--secrets-file F
   wait KEY --timeout SECONDS              wait for KEY: prints "event SHA" or "stored SHA" (the bucket's own hash)
   serve                                   run the job broker service on the CI box (see README)
   token --kind KIND --job ID --out FILE [--ttl D]  ask serve for a job's token and Tailscale key, written to FILE (mode 0600)
+  report FILE                             send the job's report (one JSON object, at most 8 KB; see README) through its session
   end                                     end the job's session (the pod script's last call); removes the job file
   --version
 --config: the file naming the four keys (default tools/cistore.toml under the current directory), see README.
@@ -88,7 +89,7 @@ func (a *app) run(args []string) int {
 	}
 	commands := map[string]func([]string) error{
 		"put": a.put, "put-dir": a.putDir, "get": a.get, "list": a.list, "sync": a.sync,
-		"presign": a.presign, "wait": a.wait, "serve": a.serve, "token": a.token, "end": a.end, "session": a.session,
+		"presign": a.presign, "wait": a.wait, "serve": a.serve, "token": a.token, "end": a.end, "report": a.report, "session": a.session,
 	}
 	command, ok := commands[args[0]]
 	if !ok {
@@ -166,6 +167,8 @@ type config struct {
 		IssuerSeedFile string   `toml:"issuer_seed_file"`
 		FolderPrefix   string   `toml:"folder_prefix"`
 		Kinds          []string `toml:"kinds"`
+		ReportKinds    []string `toml:"report_kinds"`   // kinds whose tokens only report: no folder, no upload link
+		TokenKeyFile   string   `toml:"token_key_file"` // where the token-signing key rests (made, mode 0600, when missing); unset: new at each start
 		PodTag         string   `toml:"pod_tag"`
 		TailscaleAPI   string   `toml:"tailscale_api"`
 		ClientID       string   `toml:"client_id"`     // the secrets key holding the pod OAuth client's id

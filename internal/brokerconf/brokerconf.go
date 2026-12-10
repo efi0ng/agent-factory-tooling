@@ -4,7 +4,7 @@
 //	CI            the pool service and the job service, each on its own login; the only account with JetStream. Each login
 //	              reaches its own bucket and nothing of the other's
 //	AGENT         calls pods.request, pods.renew, pods.mine and pods.release
-//	MONITOR       calls pods.list and nothing else
+//	MONITOR       calls pods.list and cistore.reports (serve's last report of each job) and nothing else
 //	JOBCALLER     calls jobs.start, jobs.get, jobs.list and jobs.stop and nothing else. The agents and the monitor get no
 //	              jobs. subject: a job runs as ci, so only ci's own login starts one
 //	CISTORE_JOBS  cistore's: its `serve` login, the drivers' login and, through the auth callout, one short-lived user
@@ -111,7 +111,9 @@ const (
 	subjectCallout = "$SYS.REQ.USER.AUTH"
 	subjectToken   = "cistore.token.request"
 	subjectWritten = "cistore.written.>"
-	subjectLookup  = "cistore.lookup" // a driver asks serve for the last written event of a key
+	subjectLookup  = "cistore.lookup"  // a driver asks serve for the last written event of a key
+	subjectReports = "cistore.reports" // the monitor asks serve for the last report of each job
+	subjectReport  = "cistore.job.*.report"
 )
 
 // agentServices and monitorServices are what CI exports to each account.
@@ -175,14 +177,15 @@ func Text(b pool.Broker, l Logins) (string, error) {
 	fmt.Fprintf(&out, "accounts {\n  CI {\n    jetstream: enabled\n    users = [%s, %s]\n    exports = [%s]\n  }\n",
 		ciUser(l.Pool, pool.Bucket, pool.Services), ciUser(l.Jobs, jobs.Bucket, jobs.Services), strings.Join(exports, ", "))
 	fmt.Fprintf(&out, "  AGENT {\n    users = [{user: %q, password: %q}]\n    imports = [%s]\n  }\n", l.Agent.User, l.Agent.Password, strings.Join(agentImports, ", "))
+	monitorImports = append(monitorImports, fmt.Sprintf("{service: {account: %q, subject: %q}}", JobsAccount, subjectReports))
 	fmt.Fprintf(&out, "  MONITOR {\n    users = [{user: %q, password: %q}]\n    imports = [%s]\n  }\n", l.Monitor.User, l.Monitor.Password, strings.Join(monitorImports, ", "))
 	fmt.Fprintf(&out, "  %s {\n    users = [{user: %q, password: %q}]\n    imports = [%s]\n  }\n", JobCallerAccount, l.Caller.User, l.Caller.Password, strings.Join(callerImports, ", "))
 	serve := fmt.Sprintf("{user: %q, password: %q, permissions: {publish: {allow: %s}, subscribe: {allow: %s}, allow_responses: true}}",
 		l.Serve.User, l.Serve.Password, list([]string{subjectWritten}),
-		list([]string{subjectCallout, subjectToken, subjectLookup, "cistore.job.*.link", "cistore.job.*.written"}))
+		list([]string{subjectCallout, subjectToken, subjectLookup, subjectReports, subjectReport, "cistore.job.*.link", "cistore.job.*.written"}))
 	driver := fmt.Sprintf("{user: %q, password: %q, permissions: {publish: {allow: %s}, subscribe: {allow: %s}}}",
 		l.Driver.User, l.Driver.Password, list([]string{subjectToken, subjectLookup}), list([]string{subjectWritten, "_INBOX.>"}))
-	fmt.Fprintf(&out, "  %s {\n    users = [%s, %s]\n  }\n}\n", JobsAccount, serve, driver)
+	fmt.Fprintf(&out, "  %s {\n    users = [%s, %s]\n    exports = [{service: %q, accounts: [\"MONITOR\"]}]\n  }\n}\n", JobsAccount, serve, driver, subjectReports)
 	issuer, err := nkeys.FromSeed([]byte(l.IssuerSeed))
 	if err != nil {
 		return "", fmt.Errorf("the issuer seed: %w", err)

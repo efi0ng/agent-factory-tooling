@@ -35,9 +35,10 @@ type joinFunc func(ctx context.Context, authKey, hostname, stateDir string) (net
 
 // sessionRequest and sessionReply are one JSON line each way on the socket.
 type sessionRequest struct {
-	Op   string `json:"op"` // put | end
-	Key  string `json:"key,omitempty"`
-	File string `json:"file,omitempty"`
+	Op     string          `json:"op"` // put | report | end
+	Key    string          `json:"key,omitempty"`
+	File   string          `json:"file,omitempty"`
+	Report json.RawMessage `json:"report,omitempty"`
 }
 
 type sessionReply struct {
@@ -57,19 +58,22 @@ func (d natsDialer) Dial(network, address string) (net.Conn, error) {
 }
 
 type session struct {
-	job      string
-	jf       jobFile
-	exp      time.Time
-	dir      string
-	jobPath  string
-	join     joinFunc
-	http     *http.Client
-	ready    chan struct{} // closed when the start has finished, well or not
-	startErr error
-	nc       *nats.Conn
-	net      network
-	end      chan struct{}
-	endOnce  sync.Once
+	job string
+	jf  jobFile
+	exp time.Time
+	// reportOnly: a pod's own reporter. Its one-use Tailscale key is spent by the first join, so a session that ends
+	// because the broker was down could never start again; it keeps retrying the connection instead.
+	reportOnly bool
+	dir        string
+	jobPath    string
+	join       joinFunc
+	http       *http.Client
+	ready      chan struct{} // closed when the start has finished, well or not
+	startErr   error
+	nc         *nats.Conn
+	net        network
+	end        chan struct{}
+	endOnce    sync.Once
 }
 
 // runSession is the `session` command: the process the first call starts.
@@ -78,7 +82,7 @@ func (a *app) runSession(ctx context.Context, jobPath string) error {
 	if err != nil {
 		return err
 	}
-	job, exp, err := jobOf(jf.Token)
+	job, exp, reportOnly, err := jobOf(jf.Token)
 	if err != nil {
 		return err
 	}
@@ -87,7 +91,7 @@ func (a *app) runSession(ctx context.Context, jobPath string) error {
 		join = joinTailnet
 	}
 	s := &session{job: job, jf: jf, exp: exp, dir: sessionDir(jobPath), jobPath: jobPath, join: join,
-		http: &http.Client{}, ready: make(chan struct{}), end: make(chan struct{})}
+		reportOnly: reportOnly, http: &http.Client{}, ready: make(chan struct{}), end: make(chan struct{})}
 	return s.serve(ctx)
 }
 
@@ -165,14 +169,24 @@ func (s *session) start(ctx context.Context) {
 		return
 	}
 	s.net = n
-	nc, err := nats.Connect(s.jf.Broker, nats.Token(s.jf.Token), nats.CustomInboxPrefix("_INBOX_"+s.job), nats.Name("cistore-job"),
-		nats.SetCustomDialer(natsDialer{ctx, n}), nats.Timeout(connectLimit), nats.MaxReconnects(-1))
+	nc, err := nats.Connect(s.jf.Broker, jobConnectOptions(s.job, s.jf.Token, natsDialer{ctx, n}, s.reportOnly)...)
 	if err != nil {
 		s.startErr = errors.New("the broker refused or did not answer the connection")
 		s.endSoon()
 		return
 	}
 	s.nc = nc
+}
+
+// reconnectWait is how long a job's connection waits between attempts; a test shortens it.
+var reconnectWait = 2 * time.Second
+
+// jobConnectOptions are the options of a job session's connection, apart from the broker's address.
+func jobConnectOptions(job, token string, dialer natsDialer, retryFirst bool) []nats.Option {
+	return []nats.Option{nats.Token(token), nats.CustomInboxPrefix("_INBOX_" + job), nats.Name("cistore-job"),
+		nats.SetCustomDialer(dialer), nats.Timeout(connectLimit), nats.MaxReconnects(-1), nats.ReconnectWait(reconnectWait),
+		// A broker restart takes serve, which approves logins, down for some seconds: keep trying, never give up after two refusals.
+		nats.IgnoreAuthErrorAbort(), nats.RetryOnFailedConnect(retryFirst)}
 }
 
 func (s *session) endSoon() { s.endOnce.Do(func() { close(s.end) }) }
@@ -198,6 +212,20 @@ func (s *session) handle(ctx context.Context, conn net.Conn) {
 		}
 		callCtx, cancel := context.WithTimeout(ctx, callLimit)
 		if err := s.put(callCtx, req.Key, req.File); err != nil {
+			rep.Error = err.Error()
+		} else {
+			rep.OK = true
+		}
+		cancel()
+	case "report":
+		<-s.ready
+		if s.startErr != nil {
+			rep.Error = s.startErr.Error()
+			defer s.endSoon()
+			break
+		}
+		callCtx, cancel := context.WithTimeout(ctx, callLimit)
+		if _, err := s.brokerCall(callCtx, "report", req.Report); err != nil {
 			rep.Error = err.Error()
 		} else {
 			rep.OK = true
