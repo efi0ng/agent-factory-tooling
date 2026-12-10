@@ -36,6 +36,9 @@ type Up struct {
 	Port      int     `json:"port"`
 	User      string  `json:"user"` // the work user: where the session logs in
 	HostKey   string  `json:"host_key"`
+	// Reports is whether the pod's guard reports its state; when not, ReportNote says why (the pod is up all the same).
+	Reports    bool   `json:"reports"`
+	ReportNote string `json:"report_note,omitempty"`
 }
 
 // StageError is a failure after the grant: the pod was released with removal.
@@ -68,7 +71,8 @@ func Bring(ctx context.Context, d Deps, c config.Config, q UpRequest) (Up, error
 	if err := b.prepare(ctx); err != nil {
 		return Up{}, b.undo(ctx, err)
 	}
-	return Up{Name: reply.Pod.Name, PricePerH: reply.PricePerH, Address: reply.Pod.Address, Port: reply.Pod.Port, User: c.WorkUser, HostKey: reply.Pod.HostKey}, nil
+	return Up{Name: reply.Pod.Name, PricePerH: reply.PricePerH, Address: reply.Pod.Address, Port: reply.Pod.Port, User: c.WorkUser, HostKey: reply.Pod.HostKey,
+		Reports: b.reportNote == "", ReportNote: b.reportNote}, nil
 }
 
 func precheck(c config.Config, q UpRequest) error {
@@ -95,6 +99,8 @@ type bringing struct {
 	grant pool.Reply
 	keys  []string
 	stage string
+	// reportNote is why the pod will not report; "" when it will.
+	reportNote string
 }
 
 func (b *bringing) access() Access {
@@ -115,7 +121,7 @@ func (b *bringing) prepare(ctx context.Context) error {
 	steps := []struct {
 		name string
 		run  func(context.Context) error
-	}{{"login", b.login}, {"keys", b.keysStage}, {"secrets", b.secrets}, {"set-up", b.setup}, {"update", b.update}, {"guard", b.guard}, {"confirm", b.confirm}, {"record", b.record}}
+	}{{"login", b.login}, {"keys", b.keysStage}, {"secrets", b.secrets}, {"set-up", b.setup}, {"update", b.update}, {"report", b.report}, {"guard", b.guard}, {"confirm", b.confirm}, {"record", b.record}}
 	for _, s := range steps {
 		b.stage = s.name
 		if err := s.run(ctx); err != nil {
@@ -254,14 +260,45 @@ func (b *bringing) secrets(ctx context.Context) error {
 	return nil
 }
 
+// report puts the pod's job token where only root can read it: in a folder of mode 700 that is made before the token is
+// written, so the session's user never has a moment to read it. Whatever goes wrong here, the pod is up and the caller is
+// told it will not report: a pod that works is worth more than one that is seen.
+func (b *bringing) report(ctx context.Context) error {
+	if b.c.Report == nil || b.d.Tokens == nil {
+		b.reportNote = "the project file has no [report]"
+		return nil
+	}
+	data, err := b.d.Tokens.Token(ctx, b.c.Report.Kind, b.grant.Pod.Name)
+	if err != nil {
+		b.reportNote = scrub.Text(err.Error())
+		return nil
+	}
+	folder, file := podssh.Quote(guard.ReportDir), podssh.Quote(guard.JobFile)
+	if _, err := b.root(ctx, "umask 077 && mkdir -p "+folder+" && chmod 700 "+folder, nil); err != nil {
+		b.reportNote = "the token's folder could not be made on the pod"
+		return nil
+	}
+	if err := b.d.Dial(AsPool, b.access()).Upload(ctx, guard.JobFile, data); err != nil {
+		b.reportNote = "the token could not be put on the pod"
+		return nil
+	}
+	if _, err := b.root(ctx, "chmod 600 "+file, nil); err != nil {
+		b.reportNote = "the token could not be put on the pod"
+	}
+	return nil
+}
+
 func (b *bringing) guard(ctx context.Context) error {
 	pod := b.d.Dial(AsPool, b.access())
-	for path, text := range map[string]string{guard.GuardPath: guard.GuardScript(), guard.LookPath: guard.LookScript()} {
+	for path, text := range map[string]string{guard.GuardPath: guard.GuardScript(), guard.LookPath: guard.LookScript(), guard.ReportPath: guard.ReportScript()} {
 		if err := pod.Upload(ctx, path, []byte(text)); err != nil {
 			return b.fail("the guard could not be uploaded (%v)", err)
 		}
 	}
 	s := guard.Settings{Idle: b.c.Idle(), WorkUser: b.c.WorkUser, Repos: b.c.Repos, Ignore: b.c.IdleIgnore, IgnoreChildren: b.c.IdleIgnoreChildren}
+	if b.c.Report != nil && b.reportNote == "" {
+		s.Cistore, s.Status = b.c.Report.CistorePath(), b.c.Report.Status
+	}
 	_, err := b.root(ctx, s.InstallCommand(), nil)
 	if err != nil {
 		return b.fail("the guard could not be started (%v)", err)
