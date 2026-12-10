@@ -30,6 +30,9 @@ type pod struct {
 	Kind  string `json:"kind,omitempty"`
 	CPU   bool   `json:"cpu,omitempty"`
 	Found bool   `json:"found,omitempty"`
+	// Pending marks a dev pod being rented, saved so a restart finds it: a record loaded still pending is marked for
+	// removal (the pod may exist at the provider).
+	Pending bool `json:"pending,omitempty"`
 
 	ready bool // rented and reachable; a pod still being rented is in memory only
 	busy  bool // a removal is in flight
@@ -51,15 +54,16 @@ func (p *pod) status() string {
 
 // lease is one holder's time on one pod. It is kept under the hash of its id, so the bucket never holds the id itself.
 type lease struct {
-	Plan     string    `json:"plan"`
-	Branch   string    `json:"branch"`
-	Run      string    `json:"run"`
-	Pod      string    `json:"pod"`
-	Granted  time.Time `json:"granted"`
-	Expires  time.Time `json:"expires"`
-	Released time.Time `json:"released"` // zero while held
-	Price    float64   `json:"price"`    // dollars an hour of its pod
-	IdleCost float64   `json:"idle_cost"`
+	Plan      string    `json:"plan"`
+	Branch    string    `json:"branch"`
+	Run       string    `json:"run"`
+	Pod       string    `json:"pod"`
+	Granted   time.Time `json:"granted"`
+	Expires   time.Time `json:"expires"`
+	Released  time.Time `json:"released"`            // zero while held
+	Price     float64   `json:"price"`               // dollars an hour of its pod
+	Confirmed bool      `json:"confirmed,omitempty"` // a dev lease whose holder renewed once: it runs to the cap
+	IdleCost  float64   `json:"idle_cost"`
 }
 
 func (l *lease) held() bool { return l.Released.IsZero() }
@@ -126,6 +130,8 @@ func (s *store) load(ctx context.Context, r io.Reader) (state, error) {
 		case strings.HasPrefix(key, podPrefix):
 			p := &pod{ready: true}
 			if json.Unmarshal(entry.Value(), p) == nil {
+				p.Removing = p.Removing || p.Pending
+				p.Pending = false
 				st.pods[p.Name] = p
 			}
 		case strings.HasPrefix(key, leasePrefix):

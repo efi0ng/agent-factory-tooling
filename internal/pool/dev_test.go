@@ -2,6 +2,7 @@ package pool_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -70,7 +71,8 @@ func TestARequestGetsOnlyAPodOfItsOwnSortAndNoOtherSortsFailure(t *testing.T) {
 }
 
 // Claim 1: dev pods never pass max_pods less keep_free (here 2 of 4), a dev request past that gets "no pod" and "full" at
-// once, review pods still get the places kept free, and a dev lease is not renewed.
+// once, review pods still get the places kept free, and a dev lease's first renew confirms it to the cap and the next
+// changes nothing.
 func TestDevPodsNeverTakeThePlacesKeptFree(t *testing.T) {
 	r := newRig(t, devConfig())
 	d1, d2 := r.devRequest("d1", false), r.devRequest("d2", true)
@@ -80,8 +82,10 @@ func TestDevPodsNeverTakeThePlacesKeptFree(t *testing.T) {
 	if a, b := r.request("a"), r.request("b"); !a.OK || !b.OK {
 		t.Fatalf("review requests with places kept free: %+v %+v", a, b)
 	}
-	if got := r.pool.Renew(r.ctx, r.lease(d1.Lease)); got.OK {
-		t.Fatalf("a dev lease was renewed: %+v", got)
+	first := r.pool.Renew(r.ctx, r.lease(d1.Lease))
+	second := r.pool.Renew(r.ctx, r.lease(d1.Lease))
+	if !first.OK || first.ExpiresS != 12*3600 || second.ExpiresS != first.ExpiresS {
+		t.Fatalf("a dev lease: the first renew gave %+v, the next %+v", first, second)
 	}
 	r.release(d2.Lease)
 	if again := r.devRequest("d3", false); !again.OK {
@@ -153,7 +157,7 @@ func TestReleaseByNameRemovesOnlyADevPodAndAFailedRemovalNeverBringsOneBack(t *t
 	}
 
 	r.other.NoDev = true
-	r.fake.RentErr, r.fake.LeaveOnErr, r.fake.RemoveErr = errors.Join(errors.New("did not come up"), pool.ErrPodLeft), true, errors.New("down")
+	r.fake.RentErr, r.fake.LeaveOnErr, r.fake.RemoveErr = errors.New("the create failed after the pod was made"), true, errors.New("down")
 	if no := r.devRequest("e", false); no.OK || !no.NoPod {
 		t.Fatalf("a failed rental: %+v", no)
 	}
@@ -168,21 +172,49 @@ func TestReleaseByNameRemovesOnlyADevPodAndAFailedRemovalNeverBringsOneBack(t *t
 	}
 }
 
-// Claim 3: a dev pod outlives an ended review lease, the idle backstop and a restart of the service, and is removed by
-// the service at its cap (a second short of it kept).
-func TestADevPodOutlivesReviewLeasesTheBackstopAndARestartAndIsRemovedAtItsCap(t *testing.T) {
+// over is a call made as a client of the service does, over the broker: the pool answers on its own context, so it never
+// learns that a caller has gone.
+func (r *rig) over(subject string, in any) pool.Reply {
+	r.t.Helper()
+	data, _ := json.Marshal(in)
+	msg, err := r.nc.Request(subject, data, 5*time.Second)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	var reply pool.Reply
+	if err := json.Unmarshal(msg.Data, &reply); err != nil {
+		r.t.Fatal(err)
+	}
+	return reply
+}
+
+// Claims 3 and 4: through the service, a dev pod whose holder never confirms its lease (a caller that has gone) is removed
+// when the first lease period ends, also after a restart; one that is confirmed by its first renew outlives that, an
+// ended review lease, the idle backstop and a restart, and is removed by the service at its cap (a second short of it
+// kept).
+func TestAConfirmedDevPodOutlivesTheRestOfThePoolAndAnUnconfirmedOneIsRemoved(t *testing.T) {
 	cfg := devConfig()
 	r := newRig(t, cfg)
-	dev, review := r.devRequest("d", false), r.request("rev")
-	r.tick(26 * time.Minute) // the review lease is not renewed
-	r.tick(25 * time.Minute) // its idle pod passes the backstop
-	if r.fake.Has(review.Pod.Name) || !r.fake.Has(dev.Pod.Name) || r.pool.Mine(r.lease(dev.Lease)).State != "held" {
-		t.Fatalf("review pod there: %v, dev pod there: %v", r.fake.Has(review.Pod.Name), r.fake.Has(dev.Pod.Name))
+	stop, err := r.pool.Serve(r.nc)
+	if err != nil {
+		t.Fatal(err)
 	}
-	r.open(cfg)
+	defer stop()
+	dev := r.over(pool.SubjectRequest, r.devIn("d", false, 60))
+	gone := r.over(pool.SubjectRequest, r.devIn("gone", false, 60))
+	review := r.over(pool.SubjectRequest, pool.RequestIn{V: pool.ProtocolVersion, Plan: "rev", Branch: "b", WaitS: 60})
+	if renew := r.over(pool.SubjectRenew, r.lease(dev.Lease)); !renew.OK || renew.ExpiresS != 12*3600 || !dev.OK || !gone.OK || !review.OK {
+		t.Fatalf("grants %+v %+v %+v, renew %+v", dev, gone, review, renew)
+	}
+	r.open(cfg) // the service restarts before the first period ends
 	r.pool.Sweep(r.ctx)
-	if got := r.pool.Mine(r.lease(dev.Lease)); got.State != "held" || !r.fake.Has(dev.Pod.Name) {
-		t.Fatalf("after a restart: %+v", got)
+	r.tick(26 * time.Minute) // the review lease and the unconfirmed dev lease end
+	r.tick(25 * time.Minute) // the review pod passes the backstop
+	if r.fake.Has(review.Pod.Name) || r.fake.Has(gone.Pod.Name) || r.pool.Mine(r.lease(gone.Lease)).State != "released" {
+		t.Fatal("a pod of an ended lease was kept")
+	}
+	if !r.fake.Has(dev.Pod.Name) || r.pool.Mine(r.lease(dev.Lease)).State != "held" {
+		t.Fatal("the confirmed dev pod was removed")
 	}
 	r.tick(11*time.Hour + 9*time.Minute - time.Second)
 	if !r.fake.Has(dev.Pod.Name) {
@@ -227,9 +259,10 @@ func TestADevPodWithNoRecordIsRecordedKeptAndRemovedAtItsCap(t *testing.T) {
 }
 
 // Claim 4: a dev pod whose caller gave up (before or after the grant; the race goes either way, and either ends the same)
-// or whose marker failed is removed.
+// or whose marker failed is removed, and so is a pod whose rental was under way at a restart.
 func TestADevPodWhoseCallerGaveUpOrWhoseMarkerFailedIsRemoved(t *testing.T) {
-	r := newRig(t, devConfig())
+	cfg := devConfig()
+	r := newRig(t, cfg)
 	devPods := func() (left []string) {
 		names, _ := r.fake.List(r.ctx)
 		for _, name := range names {
@@ -256,5 +289,17 @@ func TestADevPodWhoseCallerGaveUpOrWhoseMarkerFailedIsRemoved(t *testing.T) {
 	r.fake.MarkErr = errors.New("cannot reach the pod")
 	if got := r.devRequest("m", false); got.OK || len(devPods()) != 0 {
 		t.Fatalf("a dev pod whose marker failed: %+v, left %v", got, devPods())
+	}
+
+	// The service stops while a rental is under way and the provider made the pod: after the restart it is removed, not
+	// recorded as a dev pod found running.
+	r.fake.MarkErr = nil
+	r.fake.Hold, r.fake.Entered = make(chan struct{}), make(chan string, 1)
+	r.pool.Enqueue(r.devIn("p", false, 60))
+	r.fake.Add(<-r.fake.Entered)
+	r.open(cfg)
+	r.pool.Sweep(r.ctx)
+	if left := devPods(); len(left) != 0 {
+		t.Fatalf("a rental under way at a restart left %v", left)
 	}
 }

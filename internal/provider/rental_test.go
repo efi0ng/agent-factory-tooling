@@ -55,6 +55,11 @@ func TestRemovalTouchesOnlyNamesWithThePrefix(t *testing.T) {
 	if want := []string{"id-x-review-1", "id-x-review-2"}; !slices.Equal(api.removed, want) {
 		t.Fatalf("removed %v, want %v", api.removed, want)
 	}
+	// An earlier try may have left a second pod under the same name: both go.
+	api.removed, api.pods = nil, []provider.Listed{{ID: "a", Name: "x-review-9"}, {ID: "b", Name: "x-review-9"}}
+	if err := r.Remove(context.Background(), "x-review-9"); err != nil || !slices.Equal(api.removed, []string{"a", "b"}) {
+		t.Fatalf("removed %v: %v", api.removed, err)
+	}
 }
 
 // Claim: Vast.ai's pods are listed from /api/v1/instances/ (the fake answers no other list address; v0 is refused, 410)

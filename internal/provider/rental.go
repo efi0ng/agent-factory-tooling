@@ -49,8 +49,7 @@ func (r *Rental) want(cards []string) Want {
 }
 
 // Rent rents the cheapest allowed card (or CPU flavour) that fits the price cap, tries the next when a pod does not come
-// up, and removes every pod it made and did not hand over. An error wraps pool.ErrPodLeft when a pod it made could not
-// be removed.
+// up, and removes every pod it made and did not hand over.
 func (r *Rental) Rent(ctx context.Context, name string, s pool.Sort) (pool.Machine, error) {
 	pl, err := r.planFor(s)
 	if err != nil {
@@ -74,26 +73,18 @@ func (r *Rental) Rent(ctx context.Context, name string, s pool.Sort) (pool.Machi
 		return pool.Machine{}, errors.New("no allowed card is on offer at or under the price cap")
 	}
 	var last error
-	left := false
 	for _, o := range usable[:min(tries, len(usable))] {
 		m, err := r.rentOne(ctx, name, o, pl)
 		if err == nil {
 			return m, nil
 		}
 		if ctx.Err() != nil {
-			return pool.Machine{}, errors.Join(ctx.Err(), leftIf(left || errors.Is(err, pool.ErrPodLeft)))
+			return pool.Machine{}, ctx.Err()
 		}
-		last, left = err, left || errors.Is(err, pool.ErrPodLeft)
+		last = err
 		r.Log.Warn("a pod did not come up; trying the next card", "provider", r.Name(), "card", o.Card, "err", err)
 	}
-	return pool.Machine{}, errors.Join(last, leftIf(left))
-}
-
-func leftIf(left bool) error {
-	if left {
-		return pool.ErrPodLeft
-	}
-	return nil
+	return pool.Machine{}, last
 }
 
 func (r *Rental) offers(ctx context.Context, w Want) ([]Offer, error) {
@@ -139,7 +130,6 @@ func (r *Rental) rentOne(ctx context.Context, name string, o Offer, pl plan) (m 
 		defer cancel()
 		if rerr := r.API.Remove(gone, id); rerr != nil {
 			r.Log.Error("cannot remove a pod that did not come up", "provider", r.Name(), "pod", name, "err", rerr)
-			err = errors.Join(err, pool.ErrPodLeft)
 		}
 	}()
 	found, err := r.waitRunning(ctx, id, o)
@@ -260,12 +250,13 @@ func (r *Rental) Remove(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
+	var errs []error // every pod of the name: an earlier try may have left a second
 	for _, l := range listed {
 		if l.Name == name {
-			return r.API.Remove(ctx, l.ID)
+			errs = append(errs, r.API.Remove(ctx, l.ID))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (r *Rental) Mark(ctx context.Context, _ string, m pool.Machine, expires time.Time) error {

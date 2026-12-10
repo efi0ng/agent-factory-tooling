@@ -12,7 +12,9 @@ func (p *Pool) lookupLocked(id string) (string, *lease) {
 	return hash, p.leases[hash]
 }
 
-// Renew keeps a held lease for another lease period.
+// Renew keeps a held lease for another lease period. A dev lease is not renewed: its first expiry is a lease period, the
+// holder's first renew confirms it and extends it to the cap, and any later renew changes nothing. A dev lease nobody
+// confirms ends like any lease, and its pod is removed.
 func (p *Pool) Renew(ctx context.Context, in LeaseIn) Reply {
 	if msg := versionError(in.V); msg != "" {
 		return refuse("%s", msg)
@@ -28,11 +30,15 @@ func (p *Pool) Renew(ctx context.Context, in LeaseIn) Reply {
 		return refuse("the lease has ended")
 	}
 	pd := p.pods[l.Pod]
-	if pd.dev() {
+	if l.Confirmed { // a dev lease already runs to the cap: nothing changes
+		r := p.leaseReply(hash, l)
 		p.mu.Unlock()
-		return refuse("a dev pod's lease is not renewed: it lasts to the cap")
+		return r
 	}
 	prov, machine, expires := p.byName[pd.Provider], pd.Machine, p.now().Add(p.cfg.lease())
+	if pd.dev() { // the first renew confirms a dev lease: it then lasts to the cap
+		expires = pd.Started.Add(p.cfg.devCap())
+	}
 	p.mu.Unlock()
 	if err := prov.Mark(ctx, pd.Name, machine, expires); err != nil {
 		p.log.Error("cannot renew a lease marker", "pod", pd.Name, "err", err)
@@ -43,7 +49,7 @@ func (p *Pool) Renew(ctx context.Context, in LeaseIn) Reply {
 	if !l.held() {
 		return refuse("the lease has ended")
 	}
-	l.Expires = expires
+	l.Expires, l.Confirmed = expires, pd.dev()
 	p.saveLease(hash, l)
 	return p.leaseReply(hash, l)
 }

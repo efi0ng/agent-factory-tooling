@@ -2,7 +2,6 @@ package pool
 
 import (
 	"context"
-	"errors"
 	"sort"
 	"time"
 )
@@ -27,9 +26,6 @@ func noPod(format string, args ...any) outcome {
 	r.NoPod = true
 	return outcome{reply: r}
 }
-
-// ErrPodLeft is what a provider's Rent wraps when it made a pod, failed to bring it up and could not remove it.
-var ErrPodLeft = errors.New("the pod was made and could not be removed")
 
 // Ticket is a request that has been queued.
 type Ticket struct {
@@ -233,12 +229,8 @@ func (p *Pool) grantLocked(w *waiter, pd *pod) {
 	now := p.now()
 	p.chargeIdleLocked(pd, now)
 	hash := hashID(id)
-	expires := now.Add(p.cfg.lease())
-	if pd.dev() { // never renewed: the lease runs to the cap
-		expires = pd.Started.Add(p.cfg.devCap())
-	}
 	l := &lease{Plan: w.req.Plan, Branch: w.req.Branch, Run: w.req.Run, Pod: pd.Name, Granted: now,
-		Expires: expires, Price: pd.Machine.PricePerHour}
+		Expires: now.Add(p.cfg.lease()), Price: pd.Machine.PricePerHour}
 	p.leases[hash] = l
 	pd.Lease, pd.IdleSince = hash, time.Time{}
 	p.saveLease(hash, l)
@@ -271,7 +263,6 @@ func (p *Pool) rent(name string, s Sort) {
 		machine Machine
 		by      Provider
 		last    Provider
-		left    bool
 	)
 	p.mu.Lock()
 	var up []Provider // a rental needs the list to find and remove the pod, so a provider that is down is skipped
@@ -280,6 +271,11 @@ func (p *Pool) rent(name string, s Sort) {
 			up = append(up, prov)
 		}
 	}
+	if s.Dev && len(up) > 0 { // the pod may exist at the provider from the first call: a record that outlives a restart
+		pd := p.pods[name]
+		pd.Provider, pd.Pending = up[0].Name(), true
+		p.savePod(pd)
+	}
 	p.mu.Unlock()
 	for _, prov := range up {
 		m, err := prov.Rent(p.ctx, name, s)
@@ -287,7 +283,7 @@ func (p *Pool) rent(name string, s Sort) {
 			machine, by = m, prov
 			break
 		}
-		last, left = prov, left || errors.Is(err, ErrPodLeft)
+		last = prov
 		p.log.Warn("a provider could not rent a pod", "provider", prov.Name(), "err", err)
 	}
 	p.mu.Lock()
@@ -295,13 +291,15 @@ func (p *Pool) rent(name string, s Sort) {
 	pd := p.pods[name]
 	switch {
 	case by != nil:
-		pd.Provider, pd.Machine, pd.ready, pd.IdleSince = by.Name(), machine, true, p.now()
+		pd.Provider, pd.Machine, pd.ready, pd.Pending, pd.IdleSince = by.Name(), machine, true, false, p.now()
 		p.savePod(pd)
-	case left && s.Dev:
-		// The pod may still run, with a dev name: keep a record marked for removal, so it is removed at the next list that
-		// answers and is never recorded as a dev pod the pool found.
-		pd.Provider, pd.Removing, pd.ready, pd.IdleSince = last.Name(), true, true, p.now()
+	case s.Dev && last != nil:
+		// A failed call may still have made the pod (past the HTTP limit, no id in the answer, the service stopping): keep
+		// the record marked for removal, so the next list that answers removes the pod or finds it gone, and the pool
+		// never records it as a dev pod it found.
+		pd.Provider, pd.Removing, pd.Pending, pd.ready, pd.IdleSince = last.Name(), true, false, true, p.now()
 		p.savePod(pd)
+		p.health[last.Name()].next = p.now() // listed at the next tick
 		p.failRentalLocked(s)
 	default:
 		delete(p.pods, name)
