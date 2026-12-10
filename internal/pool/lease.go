@@ -12,7 +12,9 @@ func (p *Pool) lookupLocked(id string) (string, *lease) {
 	return hash, p.leases[hash]
 }
 
-// Renew keeps a held lease for another lease period.
+// Renew keeps a held lease for another lease period. A dev lease is not renewed: its first expiry is a lease period, the
+// holder's first renew confirms it and extends it to the cap, and any later renew changes nothing. A dev lease nobody
+// confirms ends like any lease, and its pod is removed.
 func (p *Pool) Renew(ctx context.Context, in LeaseIn) Reply {
 	if msg := versionError(in.V); msg != "" {
 		return refuse("%s", msg)
@@ -28,7 +30,15 @@ func (p *Pool) Renew(ctx context.Context, in LeaseIn) Reply {
 		return refuse("the lease has ended")
 	}
 	pd := p.pods[l.Pod]
+	if l.Confirmed { // a dev lease already runs to the cap: nothing changes
+		r := p.leaseReply(hash, l)
+		p.mu.Unlock()
+		return r
+	}
 	prov, machine, expires := p.byName[pd.Provider], pd.Machine, p.now().Add(p.cfg.lease())
+	if pd.dev() { // the first renew confirms a dev lease: it then lasts to the cap
+		expires = pd.Started.Add(p.cfg.devCap())
+	}
 	p.mu.Unlock()
 	if err := prov.Mark(ctx, pd.Name, machine, expires); err != nil {
 		p.log.Error("cannot renew a lease marker", "pod", pd.Name, "err", err)
@@ -39,7 +49,7 @@ func (p *Pool) Renew(ctx context.Context, in LeaseIn) Reply {
 	if !l.held() {
 		return refuse("the lease has ended")
 	}
-	l.Expires = expires
+	l.Expires, l.Confirmed = expires, pd.dev()
 	p.saveLease(hash, l)
 	return p.leaseReply(hash, l)
 }
@@ -58,12 +68,18 @@ func (p *Pool) Mine(in LeaseIn) Reply {
 	return p.leaseReply(hash, l)
 }
 
-// Release ends a lease: its pod is idle and goes to the next request, or with in.Remove is removed through its provider
+// Release ends a lease: a dev pod is removed; any other pod is idle and goes to the next request, or with in.Remove is removed through its provider
 // (it is marked for removal before the next request is dispatched, so none is granted it). Releasing an ended lease only
 // reads it.
 func (p *Pool) Release(ctx context.Context, in LeaseIn) Reply {
 	if msg := versionError(in.V); msg != "" {
 		return refuse("%s", msg)
+	}
+	if in.Pod != "" {
+		if in.Lease != "" {
+			return refuse("name a lease or a pod, not both")
+		}
+		return p.releasePod(ctx, in.Pod)
 	}
 	p.mu.Lock()
 	hash, l := p.lookupLocked(in.Lease)
@@ -71,11 +87,12 @@ func (p *Pool) Release(ctx context.Context, in LeaseIn) Reply {
 		p.mu.Unlock()
 		return refuse("no such lease")
 	}
-	wasHeld := l.held()
+	wasHeld, remove := l.held(), false
 	var pd *pod
 	if wasHeld {
 		pd = p.pods[l.Pod]
-		pd.Removing = pd.Removing || in.Remove
+		remove = in.Remove || pd.dev()
+		pd.Removing = pd.Removing || remove
 		p.endLeaseLocked(hash, p.now())
 		p.dispatchLocked()
 	}
@@ -83,7 +100,7 @@ func (p *Pool) Release(ctx context.Context, in LeaseIn) Reply {
 	p.mu.Unlock()
 	if wasHeld {
 		p.unmark(ctx, pd)
-		if in.Remove {
+		if remove {
 			p.log.Info("removing a pod its holder released for removal", "pod", pd.Name)
 			p.removePod(ctx, pd.Name)
 		}
@@ -107,6 +124,7 @@ func (p *Pool) endLeaseLocked(hash string, now time.Time) {
 	p.saveLease(hash, l)
 	if pd := p.pods[l.Pod]; pd != nil && pd.Lease == hash {
 		pd.Lease, pd.IdleSince, pd.LastLease = "", now, hash
+		pd.Removing = pd.Removing || pd.dev() // a dev pod is never granted again
 		p.savePod(pd)
 	}
 }
@@ -148,8 +166,40 @@ func (p *Pool) leaseReply(hash string, l *lease) Reply {
 	if l.held() {
 		pd := p.pods[l.Pod]
 		r.State, r.ExpiresS = "held", max(0, int64(l.Expires.Sub(now).Seconds()))
+		r.Kind, r.CPU = pd.Kind, pd.CPU
 		r.Pod = &PodAccess{Name: pd.Name, Provider: pd.Provider, Address: pd.Machine.Address, Port: pd.Machine.Port,
 			User: pd.Machine.User, HostKey: pd.Machine.HostKey}
 	}
 	return r
+}
+
+// releasePod removes a dev pod by its name, whoever holds it: the only pods it names are dev pods the pool has ready (a
+// pod being rented, a review pod and a name with no record are refused). A removal that fails leaves the pod marked, to be
+// removed at the next list that answers, and the reply says so.
+func (p *Pool) releasePod(ctx context.Context, name string) Reply {
+	p.mu.Lock()
+	pd := p.pods[name]
+	if pd == nil || !pd.dev() {
+		p.mu.Unlock()
+		return refuse("no such dev pod")
+	}
+	if !pd.ready {
+		p.mu.Unlock()
+		return refuse("the dev pod is still being rented")
+	}
+	pd.Removing = true
+	if pd.Lease != "" {
+		p.endLeaseLocked(pd.Lease, p.now())
+	}
+	p.savePod(pd)
+	p.mu.Unlock()
+	p.unmark(ctx, pd)
+	p.log.Info("removing a dev pod by its name", "pod", name)
+	p.removePod(ctx, name)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.pods[name] == pd {
+		return refuse("the dev pod could not be removed now; the pool tries again at the provider's next list")
+	}
+	return Reply{V: ProtocolVersion, OK: true, State: "released"}
 }

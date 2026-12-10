@@ -17,10 +17,15 @@ type Machine struct {
 // Provider rents pods, one provider each. Its errors and logs must never carry a key.
 type Provider interface {
 	Name() string
-	// Rent makes a pod called name and returns it once it can be reached.
-	Rent(ctx context.Context, name string) (Machine, error)
-	// List is the names of the provider's pods; the pool removes only those with its own prefix.
+	// Rents is whether the provider rents that sort of pod. The pool asks only providers that do.
+	Rents(s Sort) bool
+	// Rent makes a pod called name (with the prefix of its sort) and returns it once it can be reached.
+	Rent(ctx context.Context, name string, s Sort) (Machine, error)
+	// List is the names of the provider's pods; the pool removes only those with its prefixes.
 	List(ctx context.Context) ([]string, error)
+	// Inspect is a listed pod as the provider gives it, and when it was rented. It is what the pool records of a dev pod
+	// it finds with no record; the host key is empty when the pod does not answer.
+	Inspect(ctx context.Context, name string) (Machine, time.Time, error)
 	Remove(ctx context.Context, name string) error
 	// Mark writes the pod's lease marker carrying the lease's expiry (called again to renew it); Unmark removes it.
 	Mark(ctx context.Context, name string, m Machine, expires time.Time) error

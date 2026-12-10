@@ -90,6 +90,17 @@ func listProviders(cfg pool.Config, out, errs io.Writer) error {
 		for _, name := range names {
 			fmt.Fprintf(out, "%s\t%s\n", name, prov.Name())
 		}
+		if cfg.Dev == nil {
+			continue
+		}
+		devs, err := pool.Ours(context.Background(), prov, cfg.Dev.NamePrefix)
+		if err != nil {
+			failed = append(failed, err)
+			continue
+		}
+		for _, name := range devs {
+			fmt.Fprintf(out, "%s\t%s\tdev\n", name, prov.Name())
+		}
 	}
 	return errors.Join(failed...)
 }

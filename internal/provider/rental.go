@@ -26,6 +26,10 @@ type Rental struct {
 	Idle   time.Duration // the pod's watchdog removes it this long without a lease
 	Log    *slog.Logger
 
+	// CPU and Dev are the pool file's tables, nil without them: a CPU pod or a dev pod is then not rented.
+	CPU *pool.CPU
+	Dev *pool.Dev
+
 	// Timeouts and the pause between looks; the owner's rulings for the pods, a test shortens them.
 	StartTimeout time.Duration // a pod not running after this is removed
 	ReadyTimeout time.Duration // a pod not reachable this long after it runs is removed
@@ -44,20 +48,23 @@ func (r *Rental) want(cards []string) Want {
 	return Want{Cards: cards, MinVCPUs: r.Config.MinVCPUs, MinRAMGB: r.Config.MinRAMGB, MinCUDA: r.Config.MinCUDA}
 }
 
-// Rent rents the cheapest allowed card that fits the price cap, tries the next when a pod does not come up, and
-// removes every pod it made and did not hand over.
-func (r *Rental) Rent(ctx context.Context, name string) (pool.Machine, error) {
-	if !strings.HasPrefix(name, r.Prefix) {
-		return pool.Machine{}, fmt.Errorf("%q does not start with the pool's prefix", name)
+// Rent rents the cheapest allowed card (or CPU flavour) that fits the price cap, tries the next when a pod does not come
+// up, and removes every pod it made and did not hand over.
+func (r *Rental) Rent(ctx context.Context, name string, s pool.Sort) (pool.Machine, error) {
+	pl, err := r.planFor(s)
+	if err != nil {
+		return pool.Machine{}, err
 	}
-	cards := r.cards()
-	offers, err := r.API.Offers(ctx, r.want(cards))
+	if !strings.HasPrefix(name, pl.prefix) {
+		return pool.Machine{}, fmt.Errorf("%q does not start with the prefix of its sort of pod", name)
+	}
+	offers, err := r.offers(ctx, pl.want)
 	if err != nil {
 		return pool.Machine{}, err
 	}
 	var usable []Offer
 	for _, o := range offers {
-		if slices.Contains(cards, o.Card) && Fits(o.Price, r.Config.MaxPricePerHour) {
+		if slices.Contains(pl.want.Cards, o.Card) && Fits(o.Price, pl.maxPrice) {
 			usable = append(usable, o)
 		}
 	}
@@ -67,7 +74,7 @@ func (r *Rental) Rent(ctx context.Context, name string) (pool.Machine, error) {
 	}
 	var last error
 	for _, o := range usable[:min(tries, len(usable))] {
-		m, err := r.rentOne(ctx, name, o)
+		m, err := r.rentOne(ctx, name, o, pl)
 		if err == nil {
 			return m, nil
 		}
@@ -78,6 +85,13 @@ func (r *Rental) Rent(ctx context.Context, name string) (pool.Machine, error) {
 		r.Log.Warn("a pod did not come up; trying the next card", "provider", r.Name(), "card", o.Card, "err", err)
 	}
 	return pool.Machine{}, last
+}
+
+func (r *Rental) offers(ctx context.Context, w Want) ([]Offer, error) {
+	if w.CPU {
+		return r.API.(CPUAPI).CPUOffers(ctx, w)
+	}
+	return r.API.Offers(ctx, w)
 }
 
 func cmpFloat(a, b float64) int {
@@ -100,9 +114,9 @@ func (r *Rental) cards() []string {
 	return nil
 }
 
-func (r *Rental) rentOne(ctx context.Context, name string, o Offer) (m pool.Machine, err error) {
+func (r *Rental) rentOne(ctx context.Context, name string, o Offer, pl plan) (m pool.Machine, err error) {
 	keys := append([]string{r.SSH.PublicKey()}, r.Config.PublicKeys...)
-	id, err := r.API.Create(ctx, o, Spec{Name: name, Image: r.Config.Image, DiskGB: r.Config.DiskGB, Want: r.want(r.cards()),
+	id, err := r.API.Create(ctx, o, Spec{Name: name, Image: pl.image, DiskGB: pl.disk, Want: pl.want, Registry: pl.registry,
 		PublicKeys: keys, Boot: watchdog.Boot(r.API.OwnSSH()), KeysB64: watchdog.EncodeKeys(keys)})
 	if err != nil {
 		return m, err
@@ -122,7 +136,7 @@ func (r *Rental) rentOne(ctx context.Context, name string, o Offer) (m pool.Mach
 	if err != nil {
 		return m, err
 	}
-	if !Fits(found.Price, r.Config.MaxPricePerHour) {
+	if !Fits(found.Price, pl.maxPrice) {
 		return m, fmt.Errorf("the pod costs %.2f an hour, above the cap", found.Price)
 	}
 	target := found.Target
@@ -132,8 +146,8 @@ func (r *Rental) rentOne(ctx context.Context, name string, o Offer) (m pool.Mach
 	}
 	m = pool.Machine{Address: target.Address, Port: target.Port, User: target.User, HostKey: hostKey, PricePerHour: found.Price}
 	script := watchdog.Script(r.API.SelfRemoval())
-	remaining := time.Duration(r.Config.CapHours)*time.Hour - time.Since(created)
-	if _, err := r.SSH.Run(ctx, target, hostKey, watchdog.InstallCommand(r.Idle, remaining), []byte(script)); err != nil {
+	remaining := pl.cap - time.Since(created)
+	if _, err := r.SSH.Run(ctx, target, hostKey, watchdog.InstallCommand(pl.idle, remaining), []byte(script)); err != nil {
 		return m, fmt.Errorf("cannot put the watchdog on the pod: %w", err)
 	}
 	return m, nil
@@ -183,7 +197,12 @@ func pause(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// List is the account's pods with the pool's prefix: the pool is shown no other.
+// ours is whether a pod's name has the pool's prefix or the dev prefix: the pool is shown, and removes, no other.
+func (r *Rental) ours(name string) bool {
+	return strings.HasPrefix(name, r.Prefix) || (r.Dev != nil && strings.HasPrefix(name, r.Dev.NamePrefix))
+}
+
+// List is the account's pods with the pool's prefix or the dev prefix: the pool is shown no other.
 func (r *Rental) List(ctx context.Context) ([]string, error) {
 	listed, err := r.API.List(ctx)
 	if err != nil {
@@ -191,29 +210,53 @@ func (r *Rental) List(ctx context.Context) ([]string, error) {
 	}
 	var names []string
 	for _, l := range listed {
-		if strings.HasPrefix(l.Name, r.Prefix) {
+		if r.ours(l.Name) {
 			names = append(names, l.Name)
 		}
 	}
 	return names, nil
 }
 
-// Remove removes the pod of that name when it has the pool's prefix, and refuses any other: a key may see more than
-// the pool's pods. A pod that is already gone is not an error.
+// Inspect is a pod as the provider lists it, with its host key from its SSH server; a pod that does not answer has none.
+func (r *Rental) Inspect(ctx context.Context, name string) (pool.Machine, time.Time, error) {
+	listed, err := r.API.List(ctx)
+	if err != nil {
+		return pool.Machine{}, time.Time{}, err
+	}
+	for _, l := range listed {
+		if l.Name != name || !r.ours(name) {
+			continue
+		}
+		m := pool.Machine{Address: l.Target.Address, Port: l.Target.Port, User: l.Target.User, PricePerHour: l.Price}
+		if r.SSH != nil && l.Target.Address != "" {
+			key, err := r.SSH.Probe(ctx, l.Target)
+			if err != nil {
+				r.Log.Warn("a dev pod with no record does not answer over SSH", "provider", r.Name(), "pod", name, "err", err)
+			}
+			m.HostKey = key
+		}
+		return m, l.Created, nil
+	}
+	return pool.Machine{}, time.Time{}, errors.New("the pod is no longer listed")
+}
+
+// Remove removes the pod of that name when it has the pool's prefix or the dev prefix, and refuses any other: a key may
+// see more than the pool's pods. A pod that is already gone is not an error.
 func (r *Rental) Remove(ctx context.Context, name string) error {
-	if !strings.HasPrefix(name, r.Prefix) {
+	if !r.ours(name) {
 		return fmt.Errorf("%q is not one of the pool's pods, so it is left alone", name)
 	}
 	listed, err := r.API.List(ctx)
 	if err != nil {
 		return err
 	}
+	var errs []error // every pod of the name: an earlier try may have left a second
 	for _, l := range listed {
 		if l.Name == name {
-			return r.API.Remove(ctx, l.ID)
+			errs = append(errs, r.API.Remove(ctx, l.ID))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (r *Rental) Mark(ctx context.Context, _ string, m pool.Machine, expires time.Time) error {

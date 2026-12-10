@@ -39,16 +39,22 @@ type RequestIn struct {
 	Run          string `json:"run"`
 	WaitS        int    `json:"wait_s"`
 	RefuseIfFull bool   `json:"refuse_if_full,omitempty"`
+	Kind         string `json:"kind,omitempty"` // "dev": a pod kept until released or the cap, never renewed
+	CPU          bool   `json:"cpu,omitempty"`  // a CPU pod, no card
 }
 
 // LeaseIn is `pods.renew`, `pods.mine` and `pods.release`: the lease id the grant returned is the only credential.
 // Remove, on `pods.release` only, asks for the pod to be removed through its provider instead of going idle (a holder
 // that cannot trust its pod); it leaves the pool before any waiting request can be granted it. The field is optional,
 // so the protocol version stays: a pool that predates it ignores it and idles the pod.
+//
+// Pod, on `pods.release` only and in place of Lease, names a dev pod to remove (a dev pod only; with removal). A pool
+// that predates it refuses the call for want of a lease.
 type LeaseIn struct {
 	V      int    `json:"v"`
 	Lease  string `json:"lease"`
 	Remove bool   `json:"remove,omitempty"`
+	Pod    string `json:"pod,omitempty"`
 }
 
 // ListIn is `pods.list`.
@@ -74,6 +80,10 @@ type Reply struct {
 	Pod       *PodAccess `json:"pod,omitempty"`
 	Cost      *Cost      `json:"cost,omitempty"`
 	PricePerH float64    `json:"cost_per_hour,omitempty"`
+	// Kind and CPU, on a grant, are what the pod is: a pool that predates the request fields grants a review pod with
+	// a card to a dev or CPU request, and the caller sees it here.
+	Kind string `json:"kind,omitempty"`
+	CPU  bool   `json:"cpu,omitempty"`
 }
 
 // PodAccess is what the holder needs to reach its pod: an address, never a key of any kind.
@@ -124,6 +134,13 @@ type PodView struct {
 	CostPerHour float64 `json:"cost_per_hour"`
 	Cost        float64 `json:"cost"`
 	Leased      *Leased `json:"leased,omitempty"`
+
+	// A dev pod only: its kind, and where to reach it.
+	Kind    string `json:"kind,omitempty"`
+	Address string `json:"address,omitempty"`
+	Port    int    `json:"port,omitempty"`
+	User    string `json:"user,omitempty"`
+	HostKey string `json:"host_key,omitempty"`
 }
 
 // Leased names who holds a pod.

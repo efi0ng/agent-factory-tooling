@@ -22,6 +22,9 @@ type Config struct {
 	Broker Broker `toml:"broker"`
 	// Rental is nil until the file has a [rental] table; the commands that rent check it (Rental.Validate).
 	Rental *Rental `toml:"rental"`
+	// CPU and Dev are nil without their tables: no CPU pod is rented and every dev request is refused.
+	CPU *CPU `toml:"cpu"`
+	Dev *Dev `toml:"dev"`
 }
 
 // Broker is where the broker listens (broker-config) and how a client reaches it.
@@ -58,6 +61,14 @@ func (c Config) Validate() error {
 		if v <= 0 {
 			return fmt.Errorf("%s is needed and must be above 0", name)
 		}
+	}
+	if c.CPU != nil {
+		if err := c.CPU.validate(); err != nil {
+			return err
+		}
+	}
+	if c.Dev != nil {
+		return c.validateDev()
 	}
 	return nil
 }

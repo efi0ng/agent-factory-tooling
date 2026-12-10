@@ -45,13 +45,19 @@ type Fake struct {
 	Hold    chan struct{}
 	Entered chan string
 
-	mu      sync.Mutex
-	pods    map[string]bool
-	rented  []string
-	removed []string
-	marks   map[string]time.Time
-	RentErr error
-	MarkErr error
+	mu         sync.Mutex
+	pods       map[string]bool
+	rented     []string
+	removed    []string
+	marks      map[string]time.Time
+	RentErr    error
+	MarkErr    error
+	LeaveOnErr bool // a failed Rent leaves the pod it made, as a rental whose removal failed does
+
+	// NoDev makes the provider refuse to rent a dev or a CPU pod, as Vast.ai does. Sorts is the sort of each pod rented.
+	NoDev bool
+	sorts []pool.Sort
+	found map[string]time.Time // when each pod added with AddDev was rented
 
 	ListErr    error
 	RemoveErr  error
@@ -72,7 +78,10 @@ func (f *Fake) Name() string {
 	return "fake"
 }
 
-func (f *Fake) Rent(ctx context.Context, name string) (pool.Machine, error) {
+// Rents is false for a dev or CPU pod when NoDev is set.
+func (f *Fake) Rents(s pool.Sort) bool { return !f.NoDev || (!s.Dev && !s.CPU) }
+
+func (f *Fake) Rent(ctx context.Context, name string, s pool.Sort) (pool.Machine, error) {
 	if f.Entered != nil {
 		f.Entered <- name
 	}
@@ -86,10 +95,14 @@ func (f *Fake) Rent(ctx context.Context, name string) (pool.Machine, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.RentErr != nil {
+		if f.LeaveOnErr {
+			f.pods[name] = true
+		}
 		return pool.Machine{}, f.RentErr
 	}
 	f.pods[name] = true
 	f.rented = append(f.rented, name)
+	f.sorts = append(f.sorts, s)
 	return pool.Machine{Address: "192.0.2." + fmt.Sprint(len(f.rented)), Port: 22, User: "root",
 		HostKey: "ssh-ed25519 AAAAfakehostkey", PricePerHour: f.Price}, nil
 }
@@ -99,6 +112,34 @@ func (f *Fake) Add(name string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pods[name] = true
+}
+
+// AddDev puts a dev pod in the provider that was rented at that time and that the pool has no record of.
+func (f *Fake) AddDev(name string, rented time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pods[name] = true
+	if f.found == nil {
+		f.found = map[string]time.Time{}
+	}
+	f.found[name] = rented
+}
+
+// Inspect gives a pod added with AddDev its rental time and an address.
+func (f *Fake) Inspect(_ context.Context, name string) (pool.Machine, time.Time, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.pods[name] {
+		return pool.Machine{}, time.Time{}, errors.New("no such pod")
+	}
+	return pool.Machine{Address: "198.51.100.7", Port: 2222, User: "root", HostKey: "ssh-ed25519 AAAAfound", PricePerHour: f.Price}, f.found[name], nil
+}
+
+// SortsRented is the sort of each pod rented, in order.
+func (f *Fake) SortsRented() []pool.Sort {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]pool.Sort(nil), f.sorts...)
 }
 
 // List shows every pod, ours or not: the pool itself keeps to its prefix.
