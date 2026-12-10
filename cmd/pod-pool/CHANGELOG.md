@@ -1,5 +1,9 @@
 # pod-pool changelog
 
+## 0.8.0
+
+`broker-config`: the monitor login may call `cistore.reports` beside `pods.list`, and `serve` may answer it and the jobs' `cistore.job.*.report` subjects. Regenerate the broker config and restart the broker; move the pin (the version the box runs) before a settings file that names the new `cistore` keys.
+
 ## 0.7.1
 
 Nothing changes for this tool: it shares the pool client and SSH packages, which gained a `List` call and a pod wrapper.

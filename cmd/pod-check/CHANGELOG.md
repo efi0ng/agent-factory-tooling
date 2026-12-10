@@ -1,5 +1,9 @@
 # pod-check changelog
 
+## 0.1.3
+
+No change of behaviour: built with Go 1.27.5 and golang.org/x/net 0.64.0, which fix published vulnerabilities.
+
 ## 0.1.2
 
 No change in what `pod-check` does. It is rebuilt because the suite gained a dependency (tailscale.com, for cistore's client mode), which changes every tool's source hash.

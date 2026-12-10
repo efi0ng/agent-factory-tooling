@@ -1,5 +1,9 @@
 # cistore changelog
 
+## 0.2.0
+
+`cistore report FILE` sends a job's report (one JSON object of at most 8 KB: `{"v":1,"kind":...,"every_s":...,"body":...}`) through its session; `serve` keeps the last one of each job for 12 hours and answers `cistore.reports` (the monitor login) with them. New optional `[serve]` keys: `token_key_file` (the token-signing key rests there, mode 0600, made when missing, so a restart keeps live tokens good) and `report_kinds` (kinds whose tokens hold no folder and get no upload link). A job's session keeps reconnecting after a refused login, and a report-only job's session also after a failed first connection. Re-run `pod-pool broker-config` to give the broker the new subjects; a config without the new keys works as before.
+
 ## 0.1.0
 
 First release: `cistore`, the one program that talks to a project's S3-compatible CI/CD bucket. `put KEY FILE [--if-absent]`, `put-dir PREFIX FOLDER [--no-overwrite]` (regular files only, never following a link; each object stores its sha256 as `x-amz-meta-sha256` and an unchanged one is skipped), `get KEY [OUT] [--sha256 HEX]` (refuses other content), `list PREFIX`, `sync PREFIX FOLDER [--only GLOBS]`, `presign put|get KEY --ttl D` and `wait KEY --timeout S` (polls at most once every 10 s). Generic: the names of the four keys (endpoint, bucket, key id, secret) come from a config file (`--config`, else `tools/cistore.toml`), the values from the secrets files (`--secrets-file`, repeatable, else `SECRETS_FILES`), read at each use. Exit 0 done, 1 failed, 2 usage or config. See `cmd/cistore/README.md`.

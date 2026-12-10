@@ -1,5 +1,9 @@
 # map-check changelog
 
+## 1.7.1
+
+No change of behaviour: built with Go 1.27.5 and golang.org/x/net 0.64.0, which fix published vulnerabilities.
+
 ## 1.7.0
 
 New `map-check message --rules FILE [--root DIR] (--file MSG | --commits REV... --branch BRANCH)`: judges commit messages against a project's rules, for a `commit-msg` hook (`--file`: the message about to be committed, with the staged changes, the checked-out branch, the author git would record and whether a merge is under way) and a `pre-push` hook (`--commits`: each listed commit from its own message, parents, author and diff; `REV...` is a `git log` revision list, for example `<sha> --not --remotes`, up to the next flag). Exit 0 clean, 1 refused, 2 could not run (a missing, unreadable or incomplete rules file, a missing map, a git failure). Each refusal prints `message: <rule>: <the line or file>` and, on the next line, `  fix: <a few words>`.
