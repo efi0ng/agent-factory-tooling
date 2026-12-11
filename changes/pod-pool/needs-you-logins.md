@@ -1,2 +1,0 @@
-MINOR
-`broker-config` also writes the logins of the needs-you service (`needsyou.json`, for `needs-you serve`) and of the owner's computers (`owner.json`, one shared login: send a computer's list, read the merged list, answer, collect). Both are `auth_users` of the callout. The CI account exports the needs-you subjects: the owner's account gets the owner's and each computer's, the job account the pods'. Every other login keeps its rights. New passwords each run, as before.

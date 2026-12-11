@@ -1,5 +1,9 @@
 # job-runner changelog
 
+## 0.1.7
+
+Nothing changes for this tool: it shares the broker config package, which now also makes the needs-you service's login and the owner's computers' login.
+
 ## 0.1.6
 
 No change of behaviour: rebuilt with the broker config of `internal/brokerconf`, which now also lets the monitor login call `cistore.reports`.
