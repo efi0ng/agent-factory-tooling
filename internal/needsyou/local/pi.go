@@ -33,7 +33,7 @@ type piLine struct {
 	} `json:"message"`
 }
 
-func (p Pi) Read(_ context.Context, t Terminal, peers []Terminal, _ bool) (Record, error) {
+func (p Pi) Read(_ context.Context, t Terminal, peers []Terminal) (Record, error) {
 	files, _ := filepath.Glob(filepath.Join(p.Dir, "sessions", piFolder(t.Cwd), "*.jsonl"))
 	var newest string
 	var newestMod time.Time

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -42,7 +43,13 @@ func (f *fakeOpenCode) runV2(args []string) (Result, error) {
 		out = map[string]any{"data": []any{map[string]any{"id": "ses_1", "time": map[string]any{"created": ms, "updated": ms}, "location": map[string]any{"directory": f.cwd}}}}
 	case args[0] == "api" && args[1] == "session.message.list":
 		var data []any
-		for i := len(f.msgs) - 1; i >= 0; i-- {
+		limit := 1 << 30
+		for _, a := range args {
+			if v, ok := strings.CutPrefix(a, "limit="); ok {
+				fmt.Sscan(v, &limit)
+			}
+		}
+		for i := len(f.msgs) - 1; i >= 0 && len(data) < limit; i-- {
 			m := f.msgs[i]
 			msg := map[string]any{"id": fmt.Sprint("msg_", i), "time": map[string]any{"created": t0.Add(time.Duration(i) * time.Minute).UnixMilli()}}
 			content := []any{map[string]any{"type": "reasoning", "text": ""}}
@@ -73,6 +80,8 @@ func (f *fakeOpenCode) runV2(args []string) (Result, error) {
 	return Result{Out: data}, nil
 }
 
+var windowRe = regexp.MustCompile(`limit (\d+)\)`)
+
 func (f *fakeOpenCode) Run(_ context.Context, _ string, args ...string) (Result, error) {
 	if f.v2 {
 		return f.runV2(args)
@@ -83,7 +92,16 @@ func (f *fakeOpenCode) Run(_ context.Context, _ string, args ...string) (Result,
 		return Result{Out: out}, nil
 	}
 	var rows []map[string]any
+	first := 0 // a query that limits itself to the newest N messages gets only those
+	if m := windowRe.FindStringSubmatch(sql); m != nil {
+		var n int
+		fmt.Sscan(m[1], &n)
+		first = max(0, len(f.msgs)-n)
+	}
 	for i, m := range f.msgs {
+		if i < first {
+			continue
+		}
 		data, _ := json.Marshal(map[string]any{"role": m.role})
 		for _, p := range m.parts {
 			syn := 0

@@ -128,7 +128,7 @@ func splitOnly(only string) []string {
 func (c *computer) syncer(only []string, log *slog.Logger) *local.Syncer {
 	run := local.ExecRunner{}
 	return &local.Syncer{Source: c.cfg.Source, Store: c.store, Bus: c.bus, HC: local.HCCommand{Run: run}, Readers: local.Readers(run),
-		Run: run, PRs: c.cfg.PRs, PersistentLabel: c.cfg.PersistentLabel, Only: only, Log: log}
+		Run: run, PRs: c.cfg.PRs, Only: only, Log: log}
 }
 
 func printJSON(out io.Writer, v any) error { return json.NewEncoder(out).Encode(v) }
@@ -180,16 +180,17 @@ func answerCommand(ctx context.Context, args []string, out, errs io.Writer) erro
 	in := needsyou.AnswerIn{}
 	flags.StringVar(&in.Source, "source", "", "the source whose question it is: pc.<computer> or pod.<id>")
 	flags.StringVar(&in.Session, "session", "", "the question's session")
-	flags.StringVar(&in.Title, "title", "", "the question's title")
+	flags.StringVar(&in.AgentKey, "key", "", "the question's key")
 	flags.StringVar(&in.Rev, "rev", "", "the question's revision, as the list showed it")
 	flags.StringVar(&in.Text, "text", "", "the answer; - reads it from the input")
+	flags.BoolVar(&in.Dismiss, "dismiss", false, "clear the question without typing anything (no --text)")
 	c, err := openComputer(flags, args)
 	if err != nil {
 		return err
 	}
 	defer c.bus.Close()
-	if in.Source == "" || in.Session == "" || in.Title == "" || in.Rev == "" || in.Text == "" {
-		return usageError("--source, --session, --title, --rev and --text are all needed")
+	if in.Source == "" || in.Session == "" || in.AgentKey == "" || in.Rev == "" || (in.Text == "") == !in.Dismiss {
+		return usageError("--source, --session, --key, --rev and one of --text and --dismiss are all needed")
 	}
 	if in.Text == "-" {
 		data, err := io.ReadAll(os.Stdin)

@@ -61,7 +61,7 @@ func prLines(ctx context.Context, run Runner, c PRs) ([]needsyou.Question, error
 				continue
 			}
 			out = append(out, needsyou.Question{
-				Session: "gh:" + repo, Title: fmt.Sprintf("Approve PR #%d", p.Number), Issue: issueRe.FindString(p.Title),
+				Session: "gh:" + repo, AgentKey: fmt.Sprintf("PR-%d", p.Number), Title: fmt.Sprintf("Approve PR #%d", p.Number), Issue: issueRe.FindString(p.Title),
 				Why: p.Title, Group: needsyou.GroupNow, Kind: needsyou.KindPR, AskedAt: p.CreatedAt, Where: p.URL,
 			})
 		}

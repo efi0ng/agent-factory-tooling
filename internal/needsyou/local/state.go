@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
@@ -24,7 +25,7 @@ type Delivery struct {
 	AnswerAt time.Time `json:"answer_at"` // the service's time for the answer: the same text answered again later is a new answer
 	Terminal string    `json:"terminal"`
 	Session  string    `json:"session"`
-	Title    string    `json:"title"`
+	Key      string    `json:"key"` // the question's AgentKey
 	Text     string    `json:"text"`
 	Phase    string    `json:"phase"`
 	IntentAt time.Time `json:"intent_at"`
@@ -32,9 +33,25 @@ type Delivery struct {
 	Done     bool      `json:"done,omitempty"` // confirmed to the service
 }
 
+// Clearing is a question an answer or a dismissal cleared: Open drops the question under Key that was asked at or before
+// At, so it stays gone, and one asked later shows again. Unlike a Delivery it is never pruned: the record still holds the
+// message that asked the question, however old the answer is.
+type Clearing struct {
+	Session string    `json:"session"`
+	Key     string    `json:"key"`
+	At      time.Time `json:"at"`
+}
+
 // Deliveries is answers.json. Only the delivery phase writes it, under deliver.lock.
 type Deliveries struct {
 	Entries []Delivery `json:"entries"`
+	Cleared []Clearing `json:"cleared,omitempty"`
+}
+
+// clear keeps that the question under key of session was cleared at at, replacing an earlier clearing of it.
+func (d *Deliveries) clear(session, key string, at time.Time) {
+	d.Cleared = slices.DeleteFunc(d.Cleared, func(c Clearing) bool { return c.Session == session && c.Key == key })
+	d.Cleared = append(d.Cleared, Clearing{Session: session, Key: key, At: at})
 }
 
 // Listed is list.json: what the list phase kept for the next run. Only the list phase writes it, under sync.lock.

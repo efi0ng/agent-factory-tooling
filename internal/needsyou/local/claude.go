@@ -49,7 +49,7 @@ type claudeBlock struct {
 // spoken. "sdk" and every other origin (task-notification, peer, system, ...) are not.
 var claudeOwn = map[string]bool{"typed": true, "queued": true, "suggestion_accepted": true, "pasted": true, "voice": true}
 
-func (c Claude) Read(_ context.Context, t Terminal, _ []Terminal, _ bool) (Record, error) {
+func (c Claude) Read(_ context.Context, t Terminal, _ []Terminal) (Record, error) {
 	if t.PID == 0 {
 		return Record{}, errors.New("hc names no process for the terminal")
 	}

@@ -29,7 +29,7 @@ type Record struct {
 // record could not be read now; the caller keeps the session's questions.
 type Reader interface {
 	Agent() string // the name hc gives the program: claude-code, opencode, pi
-	Read(ctx context.Context, t Terminal, peers []Terminal, all bool) (Record, error)
+	Read(ctx context.Context, t Terminal, peers []Terminal) (Record, error)
 }
 
 var hcTagRe = regexp.MustCompile(`^\s*<hc[\s>]`)

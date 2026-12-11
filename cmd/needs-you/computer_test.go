@@ -50,7 +50,7 @@ func TestListWithTheServiceOutOfReachPrintsTheLastListAndItsTime(t *testing.T) {
 		t.Errorf("list printed %s (%v)", out.String(), err)
 	}
 	out.Reset()
-	args := []string{"answer", "--config", file, "--source", "pc.laptop", "--session", "s", "--title", "Keep the rules?", "--rev", "r", "--text", "1"}
+	args := []string{"answer", "--config", file, "--source", "pc.laptop", "--session", "s", "--key", "keep-rules", "--rev", "r", "--text", "1"}
 	if code := run(args, &out, &errs); code != exitFailed || !strings.Contains(out.String(), `"ok":false`) || !strings.Contains(out.String(), "Keep the rules?") {
 		t.Errorf("answer: %d %s", code, out.String())
 	}
