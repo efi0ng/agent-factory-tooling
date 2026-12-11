@@ -21,7 +21,7 @@ docker build \
   --build-arg CLAUDE_CODE_VERSION=<npm version of @anthropic-ai/claude-code> \
   --build-arg PI_VERSION=<npm version of @earendil-works/pi-coding-agent> \
   --build-arg PI_SUBAGENTS_VERSION=<npm version of pi-subagents> \
-  --build-arg OPENCODE_VERSION=<npm version of opencode-ai> \
+  --build-arg OPENCODE_VERSION=<npm version of @opencode/cli (OpenCode 2)> \
   --build-arg GO_VERSION=<for example 1.27.4> \
   --build-arg GO_SHA256=<SHA-256 of go<version>.linux-amd64.tar.gz, from go.dev/dl> \
   -t <name> images/agent
