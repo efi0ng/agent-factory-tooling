@@ -82,7 +82,8 @@ func Open(t Terminal, rec Record, deliveries []Delivery, cleared []Clearing) []n
 
 // lastLine is the line for a last message without the format's questions: its key comes from its title.
 func lastLine(t Terminal, rec Record, title, ctx string, at time.Time) needsyou.Question {
-	return needsyou.Question{Session: rec.Session, AgentKey: DerivedKey("", title), Title: title, Why: ctx, Group: needsyou.GroupNow,
+	key := DerivedKey(title)
+	return needsyou.Question{Session: rec.Session, AgentKey: key, Issue: IssueOf(key), Title: title, Why: ctx, Group: needsyou.GroupNow,
 		AskedAt: at, Where: t.Address, Kind: needsyou.QuestionKind}
 }
 
@@ -108,7 +109,7 @@ func ownEntries(rec Record, deliveries []Delivery) map[int]*Delivery {
 }
 
 func fromAsked(t Terminal, rec Record, a Asked, at time.Time) needsyou.Question {
-	q := needsyou.Question{Session: rec.Session, AgentKey: a.Key, Title: a.Title, Issue: a.Issue, Why: a.Why, Options: a.Options,
+	q := needsyou.Question{Session: rec.Session, AgentKey: a.Key, Title: a.Title, Issue: IssueOf(a.Key), Why: a.Why, Options: a.Options,
 		Group: needsyou.GroupNow, AskedAt: at, Where: t.Address, Kind: needsyou.QuestionKind}
 	if a.Later != "" {
 		q.Group, q.Why = needsyou.GroupLater, strings.TrimSpace("Later: "+a.Later+". "+a.Why)

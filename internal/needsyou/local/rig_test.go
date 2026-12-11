@@ -250,7 +250,7 @@ func write(t *testing.T, path, text string) {
 	}
 }
 
-const ask = "Working on it.\n\n---\n**Needs you**\n\n**Question:** %s\n**Key:** %s\n**Issue:** ABC-1\n**Why:** because\n1. **Yes (recommended):** do it\n2. **No:** do not\n\n---"
+const ask = "Working on it.\n\n---\n**Needs you**\n\n**Question:** %s\n**Key:** %s\n**Why:** because\n1. **Yes (recommended):** do it\n2. **No:** do not\n\n---"
 
 // format is a message that asks title under the key slug(title).
 func format(title string) string { return fmt.Sprintf(ask, title, slug(title)) }

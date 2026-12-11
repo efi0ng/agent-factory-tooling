@@ -14,13 +14,18 @@ import (
 
 // Claim 8: the format is read in all its forms; a message without it that ends in a question is a plain line.
 func TestTheFormatIsReadInAllItsForms(t *testing.T) {
-	single, ok := ParseBlock("Some talk first.\n\n---\n**Needs you**\n\n**Question:** Keep the rules?\n**Issue:** ABC-12\n**Why:** They also let sessions upload.\n1. **Drop them (recommended):** the tab removes both.\n2. **Keep them:** PR #239 stays.\n\n---")
-	want := Asked{Key: "ABC-12-keep-rules", Title: "Keep the rules?", Issue: "ABC-12", Why: "They also let sessions upload.", Options: []needsyou.Option{
+	single, ok := ParseBlock("Some talk first.\n\n---\n**Needs you**\n\n**Question:** Keep the rules?\n**Key:** ABC-12-rules\n**Why:** They also let sessions upload.\n1. **Drop them (recommended):** the tab removes both.\n2. **Keep them:** PR #239 stays.\n\n---")
+	want := Asked{Key: "ABC-12-rules", Title: "Keep the rules?", Why: "They also let sessions upload.", Options: []needsyou.Option{
 		{Label: "Drop them", Detail: "the tab removes both.", Recommended: true}, {Label: "Keep them", Detail: "PR #239 stays."}}}
 	if !ok || len(single.Questions) != 1 || !reflect.DeepEqual(single.Questions[0], want) {
 		t.Errorf("one question: %+v", single)
 	}
-	several, _ := ParseBlock("---\n**Needs you**\n\n**Question A:** First?\n**Issue:** ABC-1\n**Later:** after PR #242 lands\n1. **Yes:** a\n\n**Question B:** Second?\n**Why:** two lines\nof reason\n1. **No (recommended):** b\n**Settled:** old-key\n\n---")
+	// The issue is the key's start; a stale `**Issue:**` line is no field and changes nothing.
+	old, _ := ParseBlock("**Needs you**\n\n**Question:** Keep?\n**Key:** ABC-12-rules\n**Issue:** ZZZ-9\n**Why:** because\n")
+	if q := fromAsked(Terminal{}, Record{}, old.Questions[0], time.Time{}); q.Issue != "ABC-12" || q.Why != "because" {
+		t.Errorf("the issue of a keyed question comes from its key: %+v", q)
+	}
+	several, _ := ParseBlock("---\n**Needs you**\n\n**Question A:** First?\n**Key:** ABC-1-first\n**Later:** after PR #242 lands\n1. **Yes:** a\n\n**Question B:** Second?\n**Why:** two lines\nof reason\n1. **No (recommended):** b\n**Settled:** old-key\n\n---")
 	if len(several.Questions) != 2 || several.Questions[0].Later != "after PR #242 lands" || several.Questions[1].Why != "two lines of reason" ||
 		!several.Questions[1].Options[0].Recommended || !reflect.DeepEqual(several.Settled, []string{"old-key"}) {
 		t.Errorf("lettered, later and settled: %+v", several)

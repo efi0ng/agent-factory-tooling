@@ -12,16 +12,21 @@ import (
 // Claims 7 and 8: a question with no key gets the derived one (the issue, then the first and last words of the title, each
 // cut to 5 lowercase letters), with no empty part; two questions of one message with one key stay two, as -2.
 func TestAQuestionHasItsKeyAndTwoOfOneMessageNeverShareOne(t *testing.T) {
-	for _, c := range []struct{ issue, title, want string }{
-		{"ABC-12", "Keep the rules?", "ABC-12-keep-rules"},
-		{"", "Keep the rules?", "Q-keep-rules"},
-		{"VRL-1 and more", "Keeping everything?", "VRL-1-keepi-every"},
-		{"", "Rename?", "Q-renam"},
-		{"", "Do 42 now?", "Q-do-now"},
-		{"", "42 ?!", "Q"},
+	for _, c := range []struct{ title, want string }{
+		{"Keep the rules?", "Q-keep-rules"},
+		{"Keep the rules of VRL-1 and more?", "VRL-1-keep-more"},
+		{"Keeping everything?", "Q-keepi-every"},
+		{"Rename?", "Q-renam"},
+		{"Do 42 now?", "Q-do-now"},
+		{"42 ?!", "Q"},
 	} {
-		if got := DerivedKey(c.issue, c.title); got != c.want {
-			t.Errorf("DerivedKey(%q, %q) = %q, want %q", c.issue, c.title, got, c.want)
+		if got := DerivedKey(c.title); got != c.want {
+			t.Errorf("DerivedKey(%q) = %q, want %q", c.title, got, c.want)
+		}
+	}
+	for key, want := range map[string]string{"VRL-989-rules": "VRL-989", "Q-rules": "", "rules-VRL-9": "", "VRL-12": "VRL-12"} {
+		if got := IssueOf(key); got != want {
+			t.Errorf("IssueOf(%q) = %q, want %q", key, got, want)
 		}
 	}
 	b, _ := ParseBlock("**Needs you**\n\n**Question A:** One?\n**Key:** `same`\n\n**Question B:** Two?\n**Key:** same\n\n**Question C:** Three?\n**Key:** same\n\n**Question D:** Four?")

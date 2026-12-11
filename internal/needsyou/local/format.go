@@ -16,8 +16,8 @@ import (
 
 // Asked is one question read from the format. Key is the agent's own, or the one DerivedKey makes when it wrote none.
 type Asked struct {
-	Key, Title, Issue, Why, Later string
-	Options                       []needsyou.Option
+	Key, Title, Why, Later string
+	Options                []needsyou.Option
 }
 
 // Block is what the format of a message holds: its questions, and the keys it says are settled. Marked is true when
@@ -32,7 +32,7 @@ type Block struct {
 
 var (
 	markerRe  = regexp.MustCompile(`^\s*\*\*\s*Needs you\s*\*\*\s*$`)
-	fieldRe   = regexp.MustCompile(`^\s*\*\*\s*(Question|Key|Issue|Why|Later|Settled)(?:\s+[A-Za-z])?\s*:?\s*\*\*\s*:?\s*(.*)$`)
+	fieldRe   = regexp.MustCompile(`^\s*\*\*\s*(Question|Key|Why|Later|Settled)(?:\s+[A-Za-z])?\s*:?\s*\*\*\s*:?\s*(.*)$`)
 	optionRe  = regexp.MustCompile(`^\s*\d+[.)]\s+(.*)$`)
 	boldRe    = regexp.MustCompile(`^\*\*(.+?)\*\*\s*:?\s*(.*)$`)
 	recommend = regexp.MustCompile(`(?i)\s*\(recommended\)\s*`)
@@ -92,15 +92,13 @@ func ParseBlock(text string) (b Block, ok bool) {
 				flush()
 				cur = &Asked{Title: v}
 			case "Settled": // read above
-			case "Issue", "Why", "Later", "Key":
+			case "Why", "Later", "Key":
 				if cur == nil {
 					continue
 				}
 				switch m[1] {
 				case "Key":
 					cur.Key = strings.Trim(v, "` ")
-				case "Issue":
-					cur.Issue = v
 				case "Why":
 					cur.Why, inWhy = v, true
 				case "Later":
@@ -141,7 +139,7 @@ func uniqueKeys(qs []Asked) {
 	used := map[string]int{}
 	for i := range qs {
 		if qs[i].Key == "" {
-			qs[i].Key = DerivedKey(qs[i].Issue, qs[i].Title)
+			qs[i].Key = DerivedKey(qs[i].Title)
 		}
 		used[qs[i].Key]++
 		if n := used[qs[i].Key]; n > 1 {
@@ -150,12 +148,20 @@ func uniqueKeys(qs []Asked) {
 	}
 }
 
-// DerivedKey is the key of a question its agent gave none: the issue, then the first and last words of the title, each
-// cut to 5 lowercase letters (`VRL-989-keep-rules`; `Q-keep-rules` with no issue). A word with no letter is skipped; one
-// word gives one part.
-func DerivedKey(issue, title string) string {
+// IssueOf is the issue a key starts with (`VRL-989` of `VRL-989-rules`), or "" when it starts with none.
+func IssueOf(key string) string {
+	if loc := issueRe.FindStringIndex(key); loc != nil && loc[0] == 0 {
+		return key[:loc[1]]
+	}
+	return ""
+}
+
+// DerivedKey is the key of a question its agent gave none: the issue the title names, else Q, then the first and last
+// words of the title, each cut to 5 lowercase letters (`Q-keep-rules`; `VRL-989-keep-rules` when the title says
+// VRL-989). A word with no letter is skipped; one word gives one part.
+func DerivedKey(title string) string {
 	parts := []string{"Q"}
-	if id := issueRe.FindString(issue); id != "" {
+	if id := issueRe.FindString(title); id != "" {
 		parts[0] = id
 	}
 	var words []string
