@@ -1,5 +1,9 @@
 # pod-pool changelog
 
+## 0.9.3
+
+No change in what it does: it is rebuilt because the needs-you service package it includes changed (a question line carries an `asked` field).
+
 ## 0.9.2
 
 No change in what it does: it is rebuilt because the needs-you service package it includes changed (a question is named by a key, not its title; protocol version 2).
