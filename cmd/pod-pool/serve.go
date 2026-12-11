@@ -23,6 +23,9 @@ func connect(cfg pool.Config, credentials string) (*nats.Conn, error) {
 	return client.Connect(cfg.Broker.URL, credentials, "pod-pool")
 }
 
+// recordsEnv names the folder `serve` hands each gone pod's record to; without it no record is written.
+const recordsEnv = "POD_POOL_RECORDS"
+
 func serve(args []string, _, errs io.Writer) error {
 	var credentials *string
 	_, config, err := flagsFor("serve", args, errs, func(f *flag.FlagSet) {
@@ -51,7 +54,7 @@ func serve(args []string, _, errs io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	p, err := pool.Open(ctx, pool.Options{Config: cfg, Providers: provs, JS: js, Log: log})
+	p, err := pool.Open(ctx, pool.Options{Config: cfg, Providers: provs, JS: js, Log: log, Records: os.Getenv(recordsEnv)})
 	if err != nil {
 		return err
 	}

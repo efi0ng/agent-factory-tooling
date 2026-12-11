@@ -93,6 +93,10 @@ func (p *Pool) Release(ctx context.Context, in LeaseIn) Reply {
 		pd = p.pods[l.Pod]
 		remove = in.Remove || pd.dev()
 		pd.Removing = pd.Removing || remove
+		if remove {
+			pd.Reason = firstOf(pd.Reason, WhyReleased)
+		}
+		l.Ran, l.Trial = in.Ran, in.Trial
 		p.endLeaseLocked(hash, p.now())
 		p.dispatchLocked()
 	}
@@ -102,7 +106,7 @@ func (p *Pool) Release(ctx context.Context, in LeaseIn) Reply {
 		p.unmark(ctx, pd)
 		if remove {
 			p.log.Info("removing a pod its holder released for removal", "pod", pd.Name)
-			p.removePod(ctx, pd.Name)
+			p.removePod(ctx, pd.Name, WhyReleased)
 		}
 	}
 	return r
@@ -131,9 +135,12 @@ func (p *Pool) endLeaseLocked(hash string, now time.Time) {
 
 // chargeIdleLocked settles the pod's idle time up to now onto the lease that left it idle.
 func (p *Pool) chargeIdleLocked(pd *pod, now time.Time) {
-	if l := p.leases[pd.LastLease]; l != nil && !pd.IdleSince.IsZero() {
-		l.IdleCost += l.Price * now.Sub(pd.IdleSince).Hours()
-		p.saveLease(pd.LastLease, l)
+	if l := p.leases[pd.LastLease]; l != nil {
+		if !pd.IdleSince.IsZero() {
+			l.IdleCost += l.Price * hours(now.Sub(pd.IdleSince))
+			p.saveLease(pd.LastLease, l)
+		}
+		pd.Uses = append(pd.Uses, *l)
 	}
 	pd.LastLease = ""
 }
@@ -145,9 +152,9 @@ func (p *Pool) costLocked(hash string, l *lease) Cost {
 	if !l.held() {
 		end = l.Released
 	}
-	c := Cost{Own: l.Price * end.Sub(l.Granted).Hours(), Idle: l.IdleCost}
+	c := Cost{Own: l.Price * hours(end.Sub(l.Granted)), Idle: l.IdleCost}
 	if pd := p.pods[l.Pod]; pd != nil && pd.LastLease == hash && !pd.IdleSince.IsZero() {
-		c.Idle += l.Price * now.Sub(pd.IdleSince).Hours()
+		c.Idle += l.Price * hours(now.Sub(pd.IdleSince))
 	}
 	c.Own, c.Idle = round(c.Own), round(c.Idle)
 	c.IdleBound = round(l.Price * float64(p.cfg.IdleMinutes) / 60)
@@ -188,6 +195,7 @@ func (p *Pool) releasePod(ctx context.Context, name string) Reply {
 		return refuse("the dev pod is still being rented")
 	}
 	pd.Removing = true
+	pd.Reason = firstOf(pd.Reason, WhyDropped)
 	if pd.Lease != "" {
 		p.endLeaseLocked(pd.Lease, p.now())
 	}
@@ -195,7 +203,7 @@ func (p *Pool) releasePod(ctx context.Context, name string) Reply {
 	p.mu.Unlock()
 	p.unmark(ctx, pd)
 	p.log.Info("removing a dev pod by its name", "pod", name)
-	p.removePod(ctx, name)
+	p.removePod(ctx, name, WhyDropped)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.pods[name] == pd {

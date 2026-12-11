@@ -24,6 +24,7 @@ type Options struct {
 	Now       func() time.Time
 	Rand      io.Reader
 	Log       *slog.Logger
+	Records   string // a folder the pool hands each gone pod's record to as a file; none, no record is written
 }
 
 // Pool owns the pods and leases. All its state changes under one lock, and each is written to the bucket before the
@@ -37,6 +38,7 @@ type Pool struct {
 	now       func() time.Time
 	rand      io.Reader
 	log       *slog.Logger
+	records   string
 	ctx       context.Context // rentals and writes stop with it
 	wg        sync.WaitGroup  // rentals and in-flight service calls
 
@@ -57,7 +59,7 @@ func Open(ctx context.Context, o Options) (*Pool, error) {
 	if len(o.Providers) == 0 {
 		return nil, errors.New("no provider is configured")
 	}
-	p := &Pool{cfg: o.Config, providers: o.Providers, byName: map[string]Provider{}, now: o.Now, rand: o.Rand, log: o.Log, ctx: ctx}
+	p := &Pool{cfg: o.Config, providers: o.Providers, byName: map[string]Provider{}, now: o.Now, rand: o.Rand, log: o.Log, records: o.Records, ctx: ctx}
 	if p.now == nil {
 		p.now = time.Now
 	}

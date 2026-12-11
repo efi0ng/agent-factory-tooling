@@ -34,8 +34,19 @@ type pod struct {
 	// removal (the pod may exist at the provider).
 	Pending bool `json:"pending,omitempty"`
 
-	ready bool // rented and reachable; a pod still being rented is in memory only
-	busy  bool // a removal is in flight
+	// What the pod's record is made of (all optional, so an older saved entry loads). Ready is when it became reachable;
+	// Listed is when its provider last listed it, saved at most once a minute: a pod that vanished ran to then. Reason is
+	// why it ended, the first one known (saved, so a removal that fails and a restart keep it). Uses holds the leases it
+	// has ended and settled, Tries the rentals that failed on the way to it.
+	Ready  time.Time `json:"ready,omitzero"`
+	Listed time.Time `json:"listed,omitzero"`
+	Reason string    `json:"reason,omitempty"`
+	Uses   []lease   `json:"uses,omitempty"`
+	Tries  []Try     `json:"tries,omitempty"`
+
+	ready     bool      // rented and reachable; a pod still being rented is in memory only
+	busy      bool      // a removal is in flight
+	listSaved time.Time // when Listed was last saved
 }
 
 func (p *pod) dev() bool { return p.Kind == KindDev }
@@ -64,6 +75,9 @@ type lease struct {
 	Price     float64   `json:"price"`               // dollars an hour of its pod
 	Confirmed bool      `json:"confirmed,omitempty"` // a dev lease whose holder renewed once: it runs to the cap
 	IdleCost  float64   `json:"idle_cost"`
+	Origin    *Origin   `json:"origin,omitempty"`
+	Ran       *Ran      `json:"ran,omitempty"`
+	Trial     bool      `json:"trial,omitempty"`
 }
 
 func (l *lease) held() bool { return l.Released.IsZero() }

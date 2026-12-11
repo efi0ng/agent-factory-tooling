@@ -95,7 +95,7 @@ func (p *Pool) abandon(w *waiter) {
 		if l := p.leases[o.hash]; l != nil {
 			p.endLeaseLocked(o.hash, p.now())
 			if pd := p.pods[l.Pod]; pd != nil && pd.dev() {
-				p.removeAsyncLocked(pd.Name)
+				p.removeAsyncLocked(pd.Name, WhyUnclaimed)
 			}
 		}
 	default:
@@ -116,9 +116,10 @@ func (p *Pool) answer(ctx context.Context, o outcome) Reply {
 		p.log.Error("cannot mark a pod; removing it", "pod", pd.Name, "err", err)
 		p.mu.Lock()
 		pd.Removing = true
+		pd.Reason = firstOf(pd.Reason, WhyNotPrepared)
 		p.endLeaseLocked(o.hash, p.now())
 		p.mu.Unlock()
-		p.removePod(ctx, pd.Name)
+		p.removePod(ctx, pd.Name, WhyNotPrepared)
 		return refuse("the pod could not be prepared; ask again")
 	}
 	p.mu.Lock()
@@ -229,8 +230,9 @@ func (p *Pool) grantLocked(w *waiter, pd *pod) {
 	now := p.now()
 	p.chargeIdleLocked(pd, now)
 	hash := hashID(id)
+	origin := normalOrigin(w.req.Origin)
 	l := &lease{Plan: w.req.Plan, Branch: w.req.Branch, Run: w.req.Run, Pod: pd.Name, Granted: now,
-		Expires: now.Add(p.cfg.lease()), Price: pd.Machine.PricePerHour}
+		Expires: now.Add(p.cfg.lease()), Price: pd.Machine.PricePerHour, Origin: &origin}
 	p.leases[hash] = l
 	pd.Lease, pd.IdleSince = hash, time.Time{}
 	p.saveLease(hash, l)
@@ -264,6 +266,8 @@ func (p *Pool) rent(name string, s Sort) {
 		by      Provider
 		last    Provider
 	)
+	tries := &tryCollector{now: p.now}
+	ctx := context.WithValue(p.ctx, tryKey{}, tries)
 	p.mu.Lock()
 	var up []Provider // a rental needs the list to find and remove the pod, so a provider that is down is skipped
 	for _, prov := range p.providers {
@@ -278,20 +282,23 @@ func (p *Pool) rent(name string, s Sort) {
 	}
 	p.mu.Unlock()
 	for _, prov := range up {
-		m, err := prov.Rent(p.ctx, name, s)
+		m, err := prov.Rent(ctx, name, s)
 		if err == nil {
 			machine, by = m, prov
 			break
 		}
+		tries.note(prov.Name(), err)
 		last = prov
 		p.log.Warn("a provider could not rent a pod", "provider", prov.Name(), "err", err)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	pd := p.pods[name]
+	pd.Tries = tries.tries
 	switch {
 	case by != nil:
 		pd.Provider, pd.Machine, pd.ready, pd.Pending, pd.IdleSince = by.Name(), machine, true, false, p.now()
+		pd.Ready, pd.Listed = p.now(), p.now()
 		p.savePod(pd)
 	case s.Dev && last != nil:
 		// A failed call may still have made the pod (past the HTTP limit, no id in the answer, the service stopping): keep
@@ -299,10 +306,14 @@ func (p *Pool) rent(name string, s Sort) {
 		// never records it as a dev pod it found.
 		pd.Provider, pd.Removing, pd.Pending, pd.ready, pd.IdleSince = last.Name(), true, false, true, p.now()
 		p.savePod(pd)
+		pd.Reason = WhyRentalFailed // the record is written now; removing the entry later writes none
+		p.savePod(pd)
+		p.saveRecord(recordOf(pd, WhyRentalFailed, p.now()))
 		p.health[last.Name()].next = p.now() // listed at the next tick
 		p.failRentalLocked(s)
 	default:
 		delete(p.pods, name)
+		p.saveRecord(recordOf(pd, WhyRentalFailed, p.now()))
 		p.failRentalLocked(s)
 	}
 	p.dispatchLocked()
@@ -320,10 +331,10 @@ func (p *Pool) failRentalLocked(s Sort) {
 }
 
 // removeAsyncLocked removes a pod in the background.
-func (p *Pool) removeAsyncLocked(name string) {
+func (p *Pool) removeAsyncLocked(name, why string) {
 	p.wg.Add(1)
 	go func() {
 		defer p.wg.Done()
-		p.removePod(p.ctx, name)
+		p.removePod(p.ctx, name, why)
 	}()
 }
