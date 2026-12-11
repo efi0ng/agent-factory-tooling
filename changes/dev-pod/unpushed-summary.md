@@ -1,2 +1,0 @@
-MINOR
-A worktree's uncommitted files are summed up in one line, `<folder>: N uncommitted files, +A -D` (tracked changes against `HEAD` and untracked files git does not ignore), in place of one line per file. This is the text of the guard's `unpushed_detail` and of `drop` when it refuses. What counts as unpushed work, and when a pod is kept or removed, are unchanged. When git cannot count (a branch with no commit yet), the line says so and the work still counts as unpushed.

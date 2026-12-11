@@ -1,5 +1,9 @@
 # dev-pod changelog
 
+## 0.4.0
+
+A worktree's uncommitted files are summed up in one line, `<folder>: N uncommitted files, +A -D` (tracked changes against `HEAD` and untracked files git does not ignore), in place of one line per file. This is the text of the guard's `unpushed_detail` and of `drop` when it refuses. What counts as unpushed work, and when a pod is kept or removed, are unchanged. When git cannot count (a branch with no commit yet), the line says so and the work still counts as unpushed.
+
 ## 0.3.0
 
 A dev pod reports its state. With `[report]` in the project file (`broker`, `driver_credentials_file`, `kind`; optional `cistore`, `status`), `up` asks the broker for a job token named for the pod and puts it in a root-only folder on the pod; the idle guard then reports every 60 s through `cistore report` (state, idle time, unpushed work, when the pod goes, the status command's JSON line) and keeps reporting after it clears the lease marker. Without a token `up` goes on and says the pod will not report. The pod needs `jq` and `cistore`. The guard looks for unpushed work every minute while idle and every 5 minutes while working; its own look and status command never count as work. `list` and `drop` are unchanged. Add `[report]` to the project file to use it; a file without it works as before.
