@@ -1,0 +1,3 @@
+PATCH
+* Windows: a program `needs-you` runs (`hc`, `gh`) gets no console window, and `watch` starts with a hidden console of its own instead of none, so no console window flashes up while the tab runs (VRL-1052). Replace the program and let `watch` restart (it ends when its executable is replaced).
+* `serve`: a dismissal of a question whose source is out of reach (a gone pod, a computer that stopped reporting, so its sessions have ended) takes it off the list at once; it still waits for the source, which clears the question itself if it comes back. A dismissal never collected goes after `answer_hours` with no "not delivered" note. Nothing else clears by itself (VRL-1054). The Droplet's service takes it with the next `ci_box update` or remake.
