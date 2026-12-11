@@ -19,23 +19,23 @@ type OpenCode struct {
 	Run Runner
 	Bin string // the program, "opencode" when empty
 
-	db atomic.Bool // the last read that worked was by `opencode db`
+	api atomic.Bool // the last read that worked was by the 2.x API
 }
 
 // errNoSession is no session of the terminal yet; it is the same for every version, so the other is not tried.
 var errNoSession = errors.New("no OpenCode session in the terminal's folder yet")
 
 func (o *OpenCode) Read(ctx context.Context, t Terminal, peers []Terminal, all bool) (Record, error) {
-	reads := []func(context.Context, Terminal, []Terminal, bool) (Record, error){o.readAPI, o.readDB}
-	if o.db.Load() {
+	reads := []func(context.Context, Terminal, []Terminal, bool) (Record, error){o.readDB, o.readAPI} // 2.x refuses `db` at once; 1.x may take `service` for a folder
+	apiFirst := o.api.Load()
+	if apiFirst {
 		reads[0], reads[1] = reads[1], reads[0]
 	}
-	dbFirst := o.db.Load()
 	var errs []error
 	for i, read := range reads {
 		rec, err := read(ctx, t, peers, all)
 		if err == nil || errors.Is(err, errNoSession) {
-			o.db.Store((i == 0) == dbFirst)
+			o.api.Store((i == 0) == apiFirst)
 			return rec, err
 		}
 		errs = append(errs, err)
