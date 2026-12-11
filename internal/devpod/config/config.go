@@ -1,5 +1,5 @@
 // Package config is the project's dev-pod file: who the pod's session is, what is set up on it and which files it is
-// given. Every value is the project's to give (nothing has a default), unknown keys are refused, and no secret is ever
+// given. Every value is the project's to give (nothing has a default, except where the key says), unknown keys are refused, and no secret is ever
 // in the file: a secret file names the environment variable that holds its text.
 package config
 
@@ -35,6 +35,7 @@ type Config struct {
 	Commands           Commands     `toml:"commands"`
 	SecretFiles        []SecretFile `toml:"secret_files"`
 	Pool               Pool         `toml:"pool"`
+	Report             *Report      `toml:"report"` // absent: the pod does not report
 }
 
 // Commands run on the pod as the work user, with bash. A command's own failure is a nonzero exit.
@@ -57,9 +58,31 @@ type Pool struct {
 	MonitorCredentialsFile string `toml:"monitor_credentials_file"`
 }
 
+// Report is how a pod's guard reports its state to whoever watches the pods, through cistore: `up` asks the broker (with
+// the driver login, from this machine) for a job token named for the pod, and puts it where only root can read it.
+type Report struct {
+	Broker                string `toml:"broker"`                  // the broker's address as the pod reaches it (its tailnet address), and this machine too
+	DriverCredentialsFile string `toml:"driver_credentials_file"` // the driver login that may ask for tokens
+	Kind                  string `toml:"kind"`                    // a report-only kind of cistore serve
+	Cistore               string `toml:"cistore"`                 // cistore on the pod; DefaultCistore when empty
+	Status                string `toml:"status"`                  // optional: a command that prints one JSON line, run as the work user
+}
+
+// DefaultCistore is where the project's image holds cistore.
+const DefaultCistore = "/usr/local/bin/cistore"
+
+// CistorePath is cistore on the pod.
+func (r Report) CistorePath() string {
+	if r.Cistore == "" {
+		return DefaultCistore
+	}
+	return r.Cistore
+}
+
 var (
 	nameRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 	progRe = regexp.MustCompile(`^[A-Za-z0-9._+:-]+$`)
+	idRe   = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
 	envRe  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	pathRe = regexp.MustCompile(`^/[A-Za-z0-9._/-]+$`)
 )
@@ -120,7 +143,27 @@ func (c Config) Validate() error {
 			return fmt.Errorf("commands.update.%s: not a harness (%s)", h, strings.Join(Harnesses, ", "))
 		}
 	}
+	if c.Report != nil {
+		if err := c.Report.validate(); err != nil {
+			return err
+		}
+	}
 	return c.validateSecretFiles()
+}
+
+func (r Report) validate() error {
+	for name, v := range map[string]string{"report.broker": r.Broker, "report.driver_credentials_file": r.DriverCredentialsFile, "report.kind": r.Kind} {
+		if v == "" {
+			return fmt.Errorf("%s is needed when the file has [report]", name)
+		}
+	}
+	if !idRe.MatchString(r.Kind) {
+		return errors.New("report.kind is a kind name (lower-case letters, digits and -)")
+	}
+	if r.Cistore != "" && (!pathRe.MatchString(r.Cistore) || strings.Contains(r.Cistore, "..")) {
+		return fmt.Errorf("report.cistore: %q is not an absolute plain path on the pod", r.Cistore)
+	}
+	return nil
 }
 
 func (c Config) validateSecretFiles() error {

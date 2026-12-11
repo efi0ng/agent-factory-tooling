@@ -46,8 +46,15 @@ func TestTheProjectFileIsHeldToItsRules(t *testing.T) {
 	if err := load(good); err != nil {
 		t.Fatal(err)
 	}
+	const report = "\n[report]\nbroker = \"nats://100.64.0.1:4222\"\ndriver_credentials_file = \"~/driver.json\"\nkind = \"dev-pod\"\nstatus = \"echo '{}'\"\n"
+	if err := load(good + report); err != nil {
+		t.Fatal(err)
+	}
 	for want, text := range map[string]string{
 		"unknown key":            good + "\nextra = 1\n",
+		"report.kind is needed":  good + strings.Replace(report, `kind = "dev-pod"`, "", 1),
+		"report.kind is a kind":  good + strings.Replace(report, `"dev-pod"`, `"Dev.Pod"`, 1),
+		"report.cistore":         good + report + "cistore = \"bin/cistore\"\n",
 		"never root":             strings.Replace(good, `work_user = "agent"`, `work_user = "root"`, 1),
 		"absolute plain path":    strings.Replace(good, "/home/agent/work/main", "work/../main", 1),
 		"used twice":             good + "[[secret_files]]\nenv = \"TOKEN\"\nfile = \"/x/y\"\n",

@@ -19,6 +19,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
 
+	"github.com/efi0ng/agent-factory-tooling/internal/jobtoken"
 	"github.com/efi0ng/agent-factory-tooling/internal/s3"
 	"github.com/efi0ng/agent-factory-tooling/internal/secretfile"
 )
@@ -124,11 +125,7 @@ func (s *jobServer) respond(msg *nats.Msg, r reply) {
 	msg.Respond(data)
 }
 
-type tokenRequest struct {
-	Kind string `json:"kind"`
-	Job  string `json:"job"`
-	TTLS int64  `json:"ttl_s"` // 0 is the longest allowed
-}
+type tokenRequest = jobtoken.Request
 
 func (s *jobServer) tokenRequest(msg *nats.Msg) {
 	var req tokenRequest
@@ -423,11 +420,11 @@ func (a *app) serveUntil(ctx context.Context, args []string) error {
 	defer nc.Close()
 	s := newJobServer(nc, issuer, sv.FolderPrefix, sv.Kinds, sv.ReportKinds, sv.PodTag, signing, bucket, keys)
 	s.logf = func(format string, args ...any) { fmt.Fprintf(a.errs, "cistore serve: "+format+"\n", args...) }
-	if err := s.start(); err != nil {
-		return fmt.Errorf("serve: cannot subscribe")
-	}
 	if a.now != nil {
 		s.now = a.now
+	}
+	if err := s.start(); err != nil {
+		return fmt.Errorf("serve: cannot subscribe")
 	}
 	if a.ready != nil {
 		a.ready()

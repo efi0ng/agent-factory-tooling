@@ -60,6 +60,12 @@ type State interface {
 	Delete(name string)
 }
 
+// Tokens asks for a job token for a pod: the text of the job file `cistore report` reads on the pod. It is a secret: it is
+// never printed, logged or put in a command line.
+type Tokens interface {
+	Token(ctx context.Context, kind, job string) ([]byte, error)
+}
+
 // Deps is everything a command reaches outside itself.
 type Deps struct {
 	Agent   Pool
@@ -67,6 +73,7 @@ type Deps struct {
 	Dial    func(Role, Access) Pod
 	Clock   rounds.Clock
 	State   State
+	Tokens  Tokens // nil: the project asks for none
 }
 
 // Refused is a drop stopped for the caller to decide: the exit status 1.

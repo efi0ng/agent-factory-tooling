@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/efi0ng/agent-factory-tooling/internal/jobtoken"
 )
 
 // maxTokenLife is the longest a job token lives: the job's own limit.
@@ -17,7 +19,7 @@ const maxTokenLife = 12 * time.Hour
 
 // The subjects. A job user may publish cistore.job.<id>.> and subscribe _INBOX_<id>.> and nothing else.
 const (
-	subjectTokenRequest = "cistore.token.request"
+	subjectTokenRequest = jobtoken.Subject
 	subjectJobLink      = "cistore.job.*.link"
 	subjectJobWritten   = "cistore.job.*.written"
 	subjectLookup       = "cistore.lookup"

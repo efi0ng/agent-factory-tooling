@@ -5,13 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"time"
 
-	"github.com/nats-io/nats.go"
+	"github.com/efi0ng/agent-factory-tooling/internal/jobtoken"
 )
-
-// tokenLimit is all the time `cistore token` takes, connecting and asking.
-const tokenLimit = 10 * time.Second
 
 // token asks serve for a job's token and Tailscale key and writes both to --out (mode 0600): never to stdout, stderr
 // or a log.
@@ -38,26 +34,11 @@ func (a *app) token(args []string) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), tokenLimit)
-	defer cancel()
-	nc, err := nats.Connect(cfg.Broker.URL, nats.UserInfo(creds.User, creds.Password), nats.Name("cistore-token"), nats.Timeout(tokenLimit))
+	f, err := jobtoken.Ask(context.Background(), cfg.Broker.URL, creds.User, creds.Password, jobtoken.Request{Kind: *kind, Job: *job, TTLS: int64(ttl.Seconds())})
 	if err != nil {
-		return errors.New("token: the broker refused or did not answer the connection")
+		return err
 	}
-	defer nc.Close()
-	body, _ := json.Marshal(tokenRequest{Kind: *kind, Job: *job, TTLS: int64(ttl.Seconds())})
-	msg, err := nc.RequestWithContext(ctx, subjectTokenRequest, body)
-	if err != nil {
-		return errors.New("token: serve did not answer in time")
-	}
-	var r reply
-	if json.Unmarshal(msg.Data, &r) != nil || (r.OK && (r.Token == "" || r.TSAuthKey == "")) {
-		return errors.New("token: serve's answer is not usable")
-	}
-	if !r.OK {
-		return errors.New("token: refused: " + r.Error)
-	}
-	data, _ := json.Marshal(jobFile{Token: r.Token, TSAuthKey: r.TSAuthKey, Broker: cfg.Broker.URL})
+	data, _ := json.Marshal(f)
 	if err := os.WriteFile(*out, data, 0o600); err != nil {
 		return errors.New("token: cannot write " + *out)
 	}

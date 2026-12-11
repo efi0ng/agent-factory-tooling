@@ -1,6 +1,7 @@
 package guard_test
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -196,12 +197,14 @@ func TestTheLookFindsUnlistedRepositoriesUnderTheHomeButNotInHiddenFoldersOrNode
 }
 
 // drive runs the guard's steps on a clock and a process list the test moves by hand; it prints "kept" or "cleared" for
-// the lease marker after each step.
-func drive(t *testing.T, repo string, steps string) string {
+// the lease marker after each step, then the report the step sent, if any ("R " and its JSON). extra is more settings of
+// the guard, which win over the defaults. A fake cistore in the script's folder keeps the last report it was given.
+func drive(t *testing.T, repo string, steps string, extra ...string) string {
 	t.Helper()
 	dir := t.TempDir()
-	for name, text := range map[string]string{"guard.sh": guard.GuardScript(), "look.sh": guard.LookScript()} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+	for name, text := range map[string]string{"guard.sh": guard.GuardScript(), "look.sh": guard.LookScript(), "report.sh": guard.ReportScript(),
+		"cistore": "#!/bin/sh\nmkdir -p \"$SENT\" && cp \"$2\" \"$SENT/last.json\" && echo \"$CISTORE_JOB_FILE\" >>\"$SENT/jobs\"\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -210,7 +213,14 @@ func drive(t *testing.T, repo string, steps string) string {
 now() { echo "$T"; }
 as_work() { "$@"; }
 proc() { mkdir -p "$PROC_DIR/$1"; printf 'Name:\t%s\nState:\t%s\nUid:\t%s\t%s\t%s\t%s\n' "$2" "$3" "$4" "$4" "$4" "$4" >"$PROC_DIR/$1/status"; }
-step() { T=$1; guard_step; if [ -f "$MARKER" ]; then echo "$T kept"; else echo "$T cleared"; fi; }
+settle() { n=0; while [ -f "$RDIR/busy" ] && [ "$n" -lt 100 ] && [ -z "$NOSETTLE" ]; do sleep 0.1; n=$((n+1)); done; }
+step() {
+  T=$1; rm -f "$SENT/last.json"; guard_step; settle
+  if [ -f "$MARKER" ]; then echo "$T kept"; else echo "$T cleared"; fi
+  [ ! -f "$SENT/last.json" ] || echo "R $(cat "$SENT/last.json")"
+}
+[ -n "$CISTORE" ] || noted=1 # no report: nothing to say about it
+[ -z "$REPORT" ] || { mkdir -p "$RDIR" && echo job >"$JOB_FILE"; }
 last_busy=0
 echo 99999999999 >"$MARKER"
 proc 1 bash S 1000   # the session's own shell: ignored
@@ -220,12 +230,58 @@ stat 1 "(a b) c" 0 0 # the name field holds spaces and brackets
 ` + steps
 	cmd := exec.Command(tool(t, "sh"), "-c", script)
 	cmd.Env = append(os.Environ(), "GUARD_SOURCED=1", "DIR="+dir, "PROC_DIR="+dir+"/proc", "WORK_UID=1000", "WORK_USER=agent", "IDLE_S=1800",
-		"IGNORE=bash sshd", "REPOS="+repo, "LOOK_S=30", "LOOK="+dir+"/look.sh")
+		"IGNORE=bash sshd", "REPOS="+repo, "LOOK_S=30", "LOOK="+dir+"/look.sh", "REPORT_SH="+dir+"/report.sh", "SENT="+dir+"/sent", "RDIR="+dir+"/rd")
+	for _, e := range extra {
+		cmd.Env = append(cmd.Env, strings.ReplaceAll(e, "@dir@", dir))
+	}
+	cmd.Env = append(cmd.Env, "DIR="+dir) // the folder is the test's, wherever extra points
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// reporting is the settings of a guard that reports: the fake cistore, a job file, and the status command if given.
+func reporting(t *testing.T, status string) []string {
+	t.Helper()
+	tool(t, "jq")
+	tool(t, "bash")
+	return []string{"CISTORE=@dir@/cistore", "REPORT=1", "STATUS=" + status}
+}
+
+// bodyOf is a report's body, as the reader sees it.
+type bodyOf struct {
+	State    string          `json:"state"`
+	IdleS    int             `json:"idle_s"`
+	Unpushed *bool           `json:"unpushed"`
+	Detail   []string        `json:"unpushed_detail"`
+	GoesInS  *int            `json:"goes_in_s"`
+	Removing bool            `json:"removing"`
+	Status   json.RawMessage `json:"status"`
+}
+
+type reportOf struct {
+	V      int    `json:"v"`
+	Kind   string `json:"kind"`
+	EveryS int    `json:"every_s"`
+	Body   bodyOf `json:"body"`
+}
+
+// reportsIn are the reports a drive printed, in order.
+func reportsIn(t *testing.T, out string) []reportOf {
+	t.Helper()
+	var all []reportOf
+	for _, line := range strings.Split(out, "\n") {
+		if text, ok := strings.CutPrefix(strings.TrimSpace(line), "R "); ok {
+			var r reportOf
+			if err := json.Unmarshal([]byte(text), &r); err != nil {
+				t.Fatalf("a report that is not JSON: %v: %s", err, text)
+			}
+			all = append(all, r)
+		}
+	}
+	return all
 }
 
 // Claim 3: the marker is cleared only after the whole idle time with nothing unpushed, and any program of the work user
@@ -286,6 +342,14 @@ rm -r "$PROC_DIR/61"; step 4799`)
 			t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 		}
 	})
+	t.Run("the removal rests on a look of its own step: work saved after the last look keeps the pod", func(t *testing.T) {
+		// clean at 1750, a file saved before 1800: the step that reaches the idle time looks again, and must not act on 1750's look
+		out := drive(t, work, `printf '[ ! -f "$DIR/dirty" ]\n' >"$DIR/stub.sh"; step 0; step 1750; : >"$DIR/dirty"; step 1800; rm "$DIR/dirty"; step 1830`,
+			"LOOK=@dir@/stub.sh")
+		if want := "0 kept\n1750 kept\n1800 kept\n1830 cleared"; out != want {
+			t.Fatalf("got:\n%s\nwant:\n%s", out, want)
+		}
+	})
 	t.Run("unpushed work and a failed look keep the pod", func(t *testing.T) {
 		os.WriteFile(filepath.Join(work, "scratch.txt"), []byte("x"), 0o600)
 		got := drive(t, work, `step 5000; step 9000
@@ -298,4 +362,216 @@ step 10000`)
 			t.Fatalf("a look that fails: got:\n%s", got)
 		}
 	})
+}
+
+// Claims 3 and 4: each report shows its state (working; idle with when the pod goes; unpushed work with what it is, at
+// most 10 lines; a look that could not tell, which is never "pushed" and never clears the marker; the status line only as
+// valid JSON), and the guard reports on after it clears the marker, with removing true, whatever the session then does.
+func TestTheReportShowsEachStateAndGoesOnAfterTheMarkerIsCleared(t *testing.T) {
+	work := clone(t)
+	one := func(t *testing.T, repo, status, steps string) (reportOf, string) {
+		t.Helper()
+		out := drive(t, repo, steps, reporting(t, status)...)
+		got := reportsIn(t, out)
+		if len(got) == 0 {
+			t.Fatalf("no report:\n%s", out)
+		}
+		return got[0], out
+	}
+	t.Run("working", func(t *testing.T) {
+		r, _ := one(t, work, `echo '{"branch":"main"}'`, "proc 3 node S 1000; step 0")
+		b := r.Body
+		if r.V != 1 || r.Kind != "dev" || r.EveryS != 60 || b.State != "working" || b.IdleS != 0 || b.Unpushed == nil || *b.Unpushed || b.GoesInS != nil || b.Removing || string(b.Status) != `{"branch":"main"}` {
+			t.Fatalf("%+v", r)
+		}
+	})
+	t.Run("idle, everything pushed, then removed, then work again", func(t *testing.T) {
+		out := drive(t, work, "step 0; step 600; step 1740; step 1800; proc 3 node S 1000; step 1900", reporting(t, "")...)
+		got := reportsIn(t, out)
+		if len(got) != 5 {
+			t.Fatalf("%d reports:\n%s", len(got), out)
+		}
+		for i, want := range []struct {
+			state    string
+			idle     int
+			goes     int // -1: null
+			removing bool
+		}{{"idle", 0, 1800, false}, {"idle", 600, 1200, false}, {"idle", 1740, 60, false}, {"idle", 1800, 0, true}, {"working", 0, -1, true}} {
+			b := got[i].Body
+			if b.State != want.state || b.IdleS != want.idle || b.Removing != want.removing || b.Unpushed == nil || *b.Unpushed ||
+				(want.goes < 0) != (b.GoesInS == nil) || (b.GoesInS != nil && *b.GoesInS != want.goes) || string(b.Status) != "null" {
+				t.Errorf("report %d: %+v", i, b)
+			}
+		}
+		// the marker went at 1800 and was not written back when the session worked again at 1900
+		if !strings.Contains(out, "1740 kept") || !strings.Contains(out, "1800 cleared") || !strings.Contains(out, "1900 cleared") {
+			t.Errorf("the marker: %s", out)
+		}
+	})
+	t.Run("unpushed work is named, in at most 10 lines, and keeps the marker", func(t *testing.T) {
+		dirty := clone(t)
+		for i := range 15 {
+			os.WriteFile(filepath.Join(dirty, "scratch"+strings.Repeat("x", i)+".txt"), []byte("x"), 0o600)
+		}
+		r, out := one(t, dirty, "", "step 0; step 1800")
+		b := r.Body
+		if b.Unpushed == nil || !*b.Unpushed || len(b.Detail) != 10 || !strings.Contains(b.Detail[0], "uncommitted") || b.GoesInS != nil || !strings.Contains(out, "1800 kept") {
+			t.Fatalf("%+v\n%s", b, out)
+		}
+	})
+	t.Run("a look that fails or runs out of time is null, never pushed, and keeps the marker", func(t *testing.T) {
+		for name, stub := range map[string]string{"fails": "exit 7", "runs out of time": "sleep 30"} {
+			t.Run(name, func(t *testing.T) {
+				out := drive(t, work, `echo '`+stub+`' >"$DIR/stub.sh"; step 0; step 1800`, append(reporting(t, ""), "LOOK=@dir@/stub.sh", "LOOK_S=1", "KILL_S=1")...)
+				got := reportsIn(t, out)
+				if len(got) != 2 || got[1].Body.Unpushed != nil || got[1].Body.GoesInS != nil || got[1].Body.Removing || !strings.Contains(out, "1800 kept") {
+					t.Fatalf("%s", out)
+				}
+			})
+		}
+	})
+	for name, c := range map[string]struct{ status, want string }{
+		"a status that is JSON":        {`echo '{"ok":true}'`, `{"ok":true}`},
+		"a status that is not JSON":    {`echo not json`, "null"},
+		"a status of two values":       {`echo '1 2'`, "null"},
+		"a status that fails":          {`echo '{"ok":true}'; exit 1`, "null"},
+		"a status that prints nothing": {`true`, "null"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if r, _ := one(t, work, c.status, "step 0"); string(r.Body.Status) != c.want {
+				t.Fatalf("status %s, want %s", r.Body.Status, c.want)
+			}
+		})
+	}
+}
+
+// Claim 1: the guard's own look and status command never restart the idle clock, also while they run: the look comes every
+// minute while idle and every 5 minutes while working, the status command with each report, and a session left alone is
+// still removed at the whole idle time. A pod whose processes cannot be read is not idle.
+func TestTheGuardsOwnLookAndStatusCommandNeverMoveTheIdleClock(t *testing.T) {
+	work := clone(t)
+	// each shows itself as a process of the work user for as long as it runs, as the real ones would to a scan that met them
+	setup := `cat >"$DIR/look-stub.sh" <<'EOF'
+mkdir -p "$PROC_DIR/90" && printf 'Name:\tgit\nState:\tS\nUid:\t1000\t1000\t1000\t1000\n' >"$PROC_DIR/90/status"
+echo ran >>"$DIR/looks"
+sleep 1
+rm -r "$PROC_DIR/90"
+EOF
+`
+	status := `mkdir -p "$PROC_DIR/91" && printf "Name:\tnode\nState:\tS\nUid:\t1000\t1000\t1000\t1000\n" >"$PROC_DIR/91/status"; echo ran >>"$DIR/statuses"; sleep 0.2; rm -r "$PROC_DIR/91"; echo "{}"`
+	env := append(reporting(t, status), "LOOK=@dir@/look-stub.sh", "IDLE_S=300")
+	count := `echo "looks $(wc -l <"$DIR/looks") statuses $(wc -l <"$DIR/statuses")"`
+	t.Run("idle: a look and a status each minute, removed at the whole idle time", func(t *testing.T) {
+		out := drive(t, work, setup+`i=0; while [ $i -le 300 ]; do step $i; i=$((i+60)); done; `+count, env...)
+		kept := strings.Count(out, " kept")
+		if kept != 5 || !strings.Contains(out, "\n300 cleared") || !strings.HasSuffix(out, "looks 6 statuses 6") {
+			t.Fatalf("kept %d:\n%s", kept, out)
+		}
+	})
+	t.Run("working: a look every 5 minutes, and a pod that cannot be read is working", func(t *testing.T) {
+		out := drive(t, work, setup+`proc 3 node S 1000; i=0; while [ $i -le 600 ]; do step $i; i=$((i+60)); done; `+count, env...)
+		if !strings.HasSuffix(out, "looks 3 statuses 11") || strings.Contains(out, "cleared") {
+			t.Fatalf("%s", out)
+		}
+		out = drive(t, work, setup+`rm -r "${PROC_DIR:?}"/*; step 0; step 5000`, env...)
+		if strings.Contains(out, "cleared") {
+			t.Fatalf("a pod whose processes cannot be read was idle:\n%s", out)
+		}
+	})
+}
+
+// Claims 2 and 3: a look, a status command or a report that hangs delays no removal beyond its own time limit: the look is
+// killed with everything it started (a leftover would count as work), a hung status command comes after the removal's
+// decision, and a hung report is never waited for, never sent twice at once, and is killed with its children. A look that
+// ran out of time is no "pushed": it leaves the marker.
+func TestAHungLookStatusCommandOrReportDelaysNoRemovalAndLeavesNothingBehind(t *testing.T) {
+	work := clone(t)
+	hang := func(name string) string { // a program that starts a child and waits for it, both for a long time
+		return `cat >"$DIR/` + name + `" <<'EOF'
+#!/bin/sh
+echo start >>"$DIR/starts"
+sleep 300 &
+echo $! >>"$DIR/children"
+sleep 300
+EOF
+chmod +x "$DIR/` + name + `"
+`
+	}
+	alive := `for pid in $(cat "$DIR/children"); do if kill -0 "$pid" 2>/dev/null; then echo "alive $pid"; fi; done; echo checked`
+	t.Run("a hung look: the marker stays, it and its child are killed", func(t *testing.T) {
+		out := drive(t, work, hang("hung-look.sh")+`step 0; step 1800; `+alive, append(reporting(t, ""), "LOOK=@dir@/hung-look.sh", "LOOK_S=1", "KILL_S=1", "IDLE_S=1800")...)
+		if strings.Contains(out, "cleared") || strings.Contains(out, "alive") || !strings.HasSuffix(out, "checked") {
+			t.Fatalf("%s", out)
+		}
+	})
+	t.Run("a hung status command: the removal is decided before it, and it and its child are killed", func(t *testing.T) {
+		out := drive(t, work, hang("hung-status.sh")+`step 0; step 1800; `+alive, append(reporting(t, `sh "$DIR/hung-status.sh"`), "STATUS_S=1", "KILL_S=1")...)
+		if !strings.Contains(out, "1800 cleared") || strings.Contains(out, "alive") || len(reportsIn(t, out)) != 2 {
+			t.Fatalf("%s", out)
+		}
+	})
+	t.Run("a hung report: not waited for, not sent twice at once, killed with its child", func(t *testing.T) {
+		wait := `waitfor() { n=0; while [ "$(cat "$DIR/starts" 2>/dev/null | wc -l)" -lt "$1" ] && [ $n -lt 100 ]; do sleep 0.1; n=$((n+1)); done; }
+`
+		out := drive(t, work, hang("hung-cistore")+wait+`step 0; waitfor 1; step 5; step 12; echo "started $(wc -l <"$DIR/starts")"
+sleep 5; step 40; waitfor 2; echo "started $(wc -l <"$DIR/starts")"; sleep 5; `+alive,
+			append(reporting(t, ""), "CISTORE=@dir@/hung-cistore", "IDLE_S=10", "REPORT_S=3", "KILL_S=1", "REPORT_EVERY=3", "NOSETTLE=1")...)
+		want := "0 kept\n5 kept\n12 cleared\nstarted 1\n40 cleared\nstarted 2\nchecked"
+		if out != want {
+			t.Fatalf("got:\n%q\nwant:\n%q", out, want)
+		}
+	})
+}
+
+// buildReport runs the report script on the inputs; it returns the file it wrote ("" when it wrote none) and its exit status.
+func buildReport(t *testing.T, detail []byte, status string, env ...string) (string, int) {
+	t.Helper()
+	dir := t.TempDir()
+	write := func(name string, data []byte) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.ToSlash(p)
+	}
+	script := write("report.sh", []byte(guard.ReportScript()))
+	cmd := exec.Command(tool(t, "sh"), script)
+	cmd.Env = append(os.Environ(), "OUT="+filepath.ToSlash(dir)+"/out.json", "STATE=idle", "IDLE_FOR=5", "UNPUSHED=true", "GOES_IN=null", "REMOVING=false", "EVERY_S=60",
+		"DETAIL_FILE="+write("detail", detail), "STATUS_FILE="+write("status", []byte(status)))
+	cmd.Env = append(cmd.Env, env...)
+	rc := 0
+	if err := cmd.Run(); err != nil {
+		exit, ok := err.(*exec.ExitError)
+		if !ok {
+			t.Fatal(err)
+		}
+		rc = exit.ExitCode()
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, "out.json"))
+	return string(data), rc
+}
+
+// Decision 4 and the evidence plan: whatever bytes a file or branch name holds, the report is one valid JSON line of at
+// most 8 KB; too much detail or status is left out, never cut in the middle; a status that is not one value is null; and
+// with no jq it says so by its exit status and writes nothing.
+func TestTheReportIsValidJSONOfAtMost8KBWhateverTheBytesAndNothingWithoutJq(t *testing.T) {
+	tool(t, "jq")
+	odd := []byte("a: uncommitted ?? caf\xc3\xa9 \xff\xfe \"quoted\" back\\slash \x1b[0m tab\t\x00nul\nsecond line\n\n")
+	out, rc := buildReport(t, odd, `{"ok":true}`)
+	var r reportOf
+	if rc != 0 || json.Unmarshal([]byte(out), &r) != nil || len(r.Body.Detail) != 2 || !strings.Contains(r.Body.Detail[0], "café") || string(r.Body.Status) != `{"ok":true}` {
+		t.Fatalf("exit %d: %s", rc, out)
+	}
+	control := []byte(strings.Repeat(strings.Repeat("\x1b", 190)+"\n", 12)) // each escapes to 6 bytes: far over 8 KB in all
+	out, rc = buildReport(t, control, `{"ok":true}`)
+	if rc != 0 || len(out) > 8192 || json.Unmarshal([]byte(out), &r) != nil || len(r.Body.Detail) != 0 || string(r.Body.Status) != "null" || r.Body.Unpushed == nil || !*r.Body.Unpushed {
+		t.Fatalf("a report that is too big: exit %d, %d bytes: %.200s", rc, len(out), out)
+	}
+	big := `{"x":"` + strings.Repeat("y", 5000) + `"}`
+	if out, _ = buildReport(t, nil, big); json.Unmarshal([]byte(out), &r) != nil || string(r.Body.Status) != "null" {
+		t.Fatalf("a status over 4 KB: %.200s", out)
+	}
+	if out, rc = buildReport(t, nil, "", "PATH=/nonexistent"); rc == 0 || out != "" {
+		t.Fatalf("with no jq: exit %d, %q", rc, out)
+	}
 }
