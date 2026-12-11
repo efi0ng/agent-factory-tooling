@@ -14,6 +14,25 @@
 //	url = "nats://100.64.0.1:4222"
 //	credentials_file = "/etc/pod-pool/needsyou.json"   # pod-pool broker-config writes it
 //
+// On each of the owner's computers and on a pod, `sync`, `watch`, `list` and `answer` (--config is the computer's file,
+// for example):
+//
+//	source = "pc.laptop"                      # the name its lists go under: pc.<computer> or pod.<id>
+//	state_dir = "/var/lib/needs-you"          # locks and what was typed; the user's cache folder when left out
+//	persistent_label = "role=pm"              # terminals with this label keep their questions until settled
+//
+//	[broker]
+//	url = "nats://100.64.0.1:4222"
+//	credentials_file = "/home/me/.config/needs-you/owner.json"
+//
+//	[prs]                                     # pull requests that wait on the owner's approval, read with gh
+//	repositories = ["owner/repo"]
+//	owner = "the-owner"
+//
+// `sync` reads every live session of `hc` (Claude Code, OpenCode, PI), sends this source's whole list when it changed,
+// types waiting answers into the sessions that asked, and prints the merged list as JSON. `watch` runs sync every 10
+// seconds in the background. `list` reads the merged list only. `answer` sends the owner's answer to one question.
+//
 // Exit codes: 0 done; 1 failed; 2 usage or config.
 package main
 
@@ -50,6 +69,10 @@ func versionLine() string {
 }
 
 const usage = `usage: needs-you serve --config F [--credentials F]
+       needs-you sync --config F [--only TERMINAL,...]
+       needs-you watch --config F [--only TERMINAL,...] [--foreground]
+       needs-you list --config F
+       needs-you answer --config F --source S --session S --title T --rev R --text TEXT|-
        needs-you --version`
 
 const (
@@ -79,11 +102,16 @@ func runUntil(ctx context.Context, args []string, out, errs io.Writer) int {
 		fmt.Fprintln(out, versionLine())
 		return 0
 	}
-	if args[0] != "serve" {
+	commands := map[string]func(context.Context, []string, io.Writer, io.Writer) error{
+		"serve": func(ctx context.Context, a []string, _, errs io.Writer) error { return serve(ctx, a, errs) },
+		"sync":  syncCommand, "watch": watchCommand, "list": listCommand, "answer": answerCommand,
+	}
+	command, known := commands[args[0]]
+	if !known {
 		fmt.Fprintf(errs, "needs-you: unknown command %q\n%s\n", args[0], usage)
 		return exitUsage
 	}
-	err := serve(ctx, args[1:], errs)
+	err := command(ctx, args[1:], out, errs)
 	var bad usageError
 	switch {
 	case err == nil:
