@@ -161,8 +161,10 @@ func (s *Service) sweep(ctx context.Context, now time.Time) error {
 	return nil
 }
 
-// Put replaces the whole list of the source (named kind.name). An answer still waiting for a question that is no longer
-// there, or that changed, is dropped: it would answer a different question. A failed answer keeps its text.
+// Put replaces the whole list of the source (named kind.name). An answer waiting for a question that has changed is
+// failed, so it is never typed for a different question and its text is kept. One whose question is no longer there
+// stays waiting: a delivered answer's question leaves the list before the source confirms it, so only the source can tell
+// delivered from lost (it confirms a lost one as failed). A failed answer keeps its text.
 func (s *Service) Put(ctx context.Context, name string, in PutIn) Reply {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -191,8 +193,9 @@ func (s *Service) Put(ctx context.Context, name string, in PutIn) Reply {
 	answers, err := s.st.answers(ctx)
 	if err == nil {
 		for _, a := range answers {
-			if i, open := index[a.Key]; a.Source == name && a.State == StatePending && (!open || questions[i].Rev != a.Rev) {
-				err = errors.Join(err, s.st.delete(ctx, answerPrefix+a.ID))
+			if i, open := index[a.Key]; a.Source == name && a.State == StatePending && open && questions[i].Rev != a.Rev {
+				a.State, a.FailedAt, a.Reason = StateFailed, now, "the question changed"
+				err = errors.Join(err, s.st.put(ctx, answerPrefix+a.ID, a))
 			}
 		}
 	}

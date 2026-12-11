@@ -11,6 +11,9 @@ import (
 // blockedPrefix starts the session of a line made from a terminal's `blocked` status: it has none of its own.
 const blockedPrefix = "terminal:"
 
+// boxPrefix starts the title of the line for a question box the record shows.
+const boxPrefix = "Question box: "
+
 // Open is what one session waits on the owner for, worked out from its record.
 //
 // The questions are the format at the end of the agent's last message; failing that a last message that ends in a
@@ -66,9 +69,10 @@ func Open(t Terminal, rec Record, persistent bool, deliveries []Delivery) []need
 			open = nil
 		}
 	}
-	if n := len(rec.Events); n > 0 && !rec.Events[n-1].Prompt && rec.Events[n-1].Box != "" && !t.Blocked() { // a blocked terminal has its line already
-		// The session ends in a question box: a line that only goes to the tab.
-		open = append(open, needsyou.Question{Session: rec.Session, Title: "Question box: " + rec.Events[n-1].Box,
+	if n := len(rec.Events); n > 0 && !rec.Events[n-1].Prompt && rec.Events[n-1].Box != "" {
+		// The session ends in a question box: a line that only goes to the tab. It stands in for the line made from the
+		// terminal's blocked status (see work), so the line's title does not change as the status does.
+		open = append(open, needsyou.Question{Session: rec.Session, Title: boxPrefix + rec.Events[n-1].Box,
 			Why: "It waits in its tab; only you can answer there.", Group: needsyou.GroupNow, AskedAt: rec.Events[n-1].At, Where: t.Address, Kind: needsyou.KindGoToTab})
 	}
 	return open

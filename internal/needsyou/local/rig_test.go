@@ -200,6 +200,25 @@ func (c *claudeDir) work(id string) {
 		"content": []any{map[string]any{"type": "tool_use", "name": "Bash"}}}})
 }
 
+// box is an assistant message that ends in an AskUserQuestion call.
+func (c *claudeDir) box(id, toolID, question string) {
+	c.n++
+	c.line(id, map[string]any{"type": "assistant", "timestamp": c.next(id), "message": map[string]any{"id": fmt.Sprint("m", c.n), "role": "assistant",
+		"content": []any{map[string]any{"type": "tool_use", "id": toolID, "name": "AskUserQuestion", "input": map[string]any{"questions": []any{map[string]any{"question": question}}}}}}})
+}
+
+// result is the user record without an origin that answers (or, with isError, rejects) a tool call; interrupted is the
+// line the program adds when a box is dismissed.
+func (c *claudeDir) result(id, toolID string, isError bool) {
+	c.line(id, map[string]any{"type": "user", "timestamp": c.next(id), "message": map[string]any{"role": "user",
+		"content": []any{map[string]any{"type": "tool_result", "tool_use_id": toolID, "is_error": isError, "content": "x"}}}})
+}
+
+func (c *claudeDir) interrupted(id string) {
+	c.line(id, map[string]any{"type": "user", "timestamp": c.next(id), "rowSource": "harness", "message": map[string]any{"role": "user",
+		"content": []any{map[string]any{"type": "text", "text": "[Request interrupted by user for tool use]"}}}})
+}
+
 // prompt is a user record: origin kind and prompt source as the program writes them.
 func (c *claudeDir) prompt(id, origin, source, text string) {
 	rec := map[string]any{"type": "user", "timestamp": c.next(id), "promptSource": source, "message": map[string]any{"role": "user", "content": text}}

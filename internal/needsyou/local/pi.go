@@ -62,7 +62,7 @@ func (p Pi) Read(_ context.Context, t Terminal, peers []Terminal, _ bool) (Recor
 				text := claudeText(l.Message.Content)
 				events = append(events, Event{Prompt: true, Owner: !FromHC(text), At: at, Text: text})
 			case "assistant":
-				text, _, ended := claudeEnd(l.Message.Content)
+				text, _, _, ended := claudeEnd(l.Message.Content)
 				if ended {
 					events = append(events, Event{At: at, Text: text})
 				}

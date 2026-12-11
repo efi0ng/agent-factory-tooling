@@ -11,11 +11,12 @@ import (
 	"time"
 )
 
-// fakeOpenCode answers `opencode db` as the program does: sessions, then message rows with a part each.
+// fakeOpenCode answers `opencode db` as OpenCode 1.x does: sessions, then message rows with a part each. As 2.x
+// (v2) it has no `db`, and answers `service status` and `api` as the program does.
 type fakeOpenCode struct {
 	cwd  string
 	msgs []ocMessage
-	n    int
+	v2   bool
 }
 
 type ocMessage struct {
@@ -29,7 +30,53 @@ type ocPart struct {
 	tool, status string
 }
 
+// runV2 answers the commands of OpenCode 2.x, in the shape of its real output: messages newest first, the kinds of a
+// message as its type, and an assistant message's parts as content.
+func (f *fakeOpenCode) runV2(args []string) (Result, error) {
+	var out any
+	switch {
+	case args[0] == "service":
+		return Result{Out: []byte("http://127.0.0.1:28894\n")}, nil
+	case args[0] == "api" && args[1] == "session.list":
+		ms := t0.UnixMilli()
+		out = map[string]any{"data": []any{map[string]any{"id": "ses_1", "time": map[string]any{"created": ms, "updated": ms}, "location": map[string]any{"directory": f.cwd}}}}
+	case args[0] == "api" && args[1] == "session.message.list":
+		var data []any
+		for i := len(f.msgs) - 1; i >= 0; i-- {
+			m := f.msgs[i]
+			msg := map[string]any{"id": fmt.Sprint("msg_", i), "time": map[string]any{"created": t0.Add(time.Duration(i) * time.Minute).UnixMilli()}}
+			content := []any{map[string]any{"type": "reasoning", "text": ""}}
+			for _, p := range m.parts {
+				switch {
+				case p.kind == "text" && m.role == "user":
+					msg["type"], msg["text"] = "user", p.text
+					if p.synthetic {
+						msg["type"] = "synthetic"
+					}
+				case p.kind == "text":
+					content = append(content, map[string]any{"type": "text", "text": p.text})
+				case p.kind == "tool":
+					content = append(content, map[string]any{"type": "tool", "name": p.tool, "state": map[string]any{"status": p.status,
+						"input": map[string]any{"questions": []any{map[string]any{"question": p.text}}}}})
+				}
+			}
+			if m.role == "assistant" {
+				msg["type"], msg["content"] = "assistant", content
+			}
+			data = append(data, msg)
+		}
+		out = map[string]any{"data": data, "cursor": map[string]any{"previous": nil, "next": nil}}
+	default:
+		return Result{Code: 1, Err: []byte("unknown command")}, nil
+	}
+	data, _ := json.Marshal(out)
+	return Result{Out: data}, nil
+}
+
 func (f *fakeOpenCode) Run(_ context.Context, _ string, args ...string) (Result, error) {
+	if f.v2 {
+		return f.runV2(args)
+	}
 	sql := args[len(args)-1]
 	if strings.Contains(sql, "from session") {
 		out, _ := json.Marshal([]map[string]any{{"id": "ses_1", "directory": f.cwd, "time_created": t0.UnixMilli()}})
@@ -123,16 +170,26 @@ func (r *rig) harnesses() []harness {
 			"sdk":               func() { cd.prompt("sess-c", "human", "sdk", "scheduled") },
 		},
 	}
-	oc := &fakeOpenCode{cwd: "/work"}
+	oc, oc2 := &fakeOpenCode{cwd: "/work"}, &fakeOpenCode{cwd: "/work", v2: true}
 	opencode := harness{
 		name: "opencode",
 		rig: func(r *rig, address string) {
-			r.s.Readers = append(r.s.Readers, OpenCode{Run: oc})
+			r.s.Readers = append(r.s.Readers, &OpenCode{Run: oc})
 			r.hc.set(Terminal{Address: address, Agent: "opencode", Cwd: "/work", PID: 200})
 		},
 		say:    oc.say,
 		owner:  map[string]func(){"typed": func() { oc.prompt("go on", false) }},
 		notOwn: map[string]func(){"hc tag": func() { oc.prompt(`<hc from="t1">go on</hc>`, false) }, "synthetic": func() { oc.prompt("injected", true) }},
+	}
+	opencode2 := harness{
+		name: "opencode 2.x",
+		rig: func(r *rig, address string) {
+			r.s.Readers = append(r.s.Readers, &OpenCode{Run: oc2})
+			r.hc.set(Terminal{Address: address, Agent: "opencode", Cwd: "/work", PID: 200})
+		},
+		say:    oc2.say,
+		owner:  map[string]func(){"typed": func() { oc2.prompt("go on", false) }},
+		notOwn: map[string]func(){"hc tag": func() { oc2.prompt(`<hc from="t1">go on</hc>`, false) }, "synthetic": func() { oc2.prompt("injected", true) }},
 	}
 	pi := &piDir{t: r.t, dir: r.t.TempDir()}
 	pi.file = filepath.Join(pi.dir, "sessions", piFolder("/work"), "2030-01-01T10-00-00_sess-p.jsonl")
@@ -148,5 +205,5 @@ func (r *rig) harnesses() []harness {
 		owner:  map[string]func(){"typed": func() { pi.message("user", "go on") }},
 		notOwn: map[string]func(){"hc tag": func() { pi.message("user", `<hc from="t1">go on</hc>`) }, "extension message": func() { pi.message("custom", "injected") }},
 	}
-	return []harness{claude, opencode, pii}
+	return []harness{claude, opencode, opencode2, pii}
 }

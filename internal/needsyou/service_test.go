@@ -77,7 +77,7 @@ func TestAnAnswerSentOrConfirmedTwiceIsOneDelivery(t *testing.T) {
 }
 
 // Claim 3: an answer to a question that has cleared or changed is refused, and one waiting for a question that then
-// clears or changes is dropped, so it is never taken for the next one's.
+// changes is never collected, so it is never taken for the next one's.
 func TestAnAnswerToAClearedOrChangedQuestionIsRefused(t *testing.T) {
 	r := newRig(t)
 	pc := r.computer("laptop")
@@ -103,16 +103,54 @@ func TestAnAnswerToAClearedOrChangedQuestionIsRefused(t *testing.T) {
 	if _, err := r.ownerClient().Answer(ctx(t), answer); err == nil || !strings.Contains(err.Error(), "no longer open") {
 		t.Errorf("an answer to a cleared question: %v", err)
 	}
-	if got, err := pc.Collect(ctx(t)); err != nil || len(got) != 0 {
-		t.Errorf("an answer for a cleared question was kept: %+v %v", got, err)
+	if got, err := pc.Collect(ctx(t)); err != nil || len(got) != 1 || got[0].Title != "Other?" { // waits for its source to settle it
+		t.Errorf("the answer for a question that cleared: %+v %v", got, err)
 	}
 	if _, err := r.answerTo("pc.laptop", "Keep the rules?", "1"); err != nil { // waits ...
 		t.Fatal(err)
 	}
 	changed.Why = "changed again"
 	pc.Put(ctx(t), []needsyou.Question{changed}) // ... and the question changes under it
-	if got, _ := pc.Collect(ctx(t)); len(got) != 0 {
-		t.Errorf("an answer was kept for a changed question: %+v", got)
+	if got, _ := pc.Collect(ctx(t)); len(got) != 1 || got[0].Title != "Other?" {
+		t.Errorf("an answer was collected for a changed question: %+v", got)
+	}
+}
+
+// An answer whose question has left the list is neither dropped nor shown until its source settles it: delivered, it
+// leaves no trace; not delivered, it shows as lost with its text. For a question that came back changed it is failed
+// at once, never collected.
+func TestAnAnswerWhoseQuestionWentKeepsItsText(t *testing.T) {
+	r := newRig(t)
+	pc := r.computer("laptop")
+	if _, err := pc.Put(ctx(t), []needsyou.Question{question("s1", "Closed?", ""), question("s1", "Typed?", ""), question("s1", "Changed?", "why")}); err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{"Closed?", "Typed?", "Changed?"} {
+		if _, err := r.answerTo("pc.laptop", title, "my words for "+title); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pc.Put(ctx(t), []needsyou.Question{question("s1", "Changed?", "another why")}); err != nil {
+		t.Fatal(err)
+	}
+	lost := func() []needsyou.Answer {
+		sources, _ := r.ownerClient().List(ctx(t))
+		return find(t, sources, "pc.laptop").Lost
+	}
+	if got := lost(); len(got) != 1 || got[0].Title != "Changed?" || got[0].Reason != "the question changed" || got[0].Text != "my words for Changed?" {
+		t.Fatalf("lost before the source has said anything: %+v", got)
+	}
+	waiting, err := pc.Collect(ctx(t))
+	if err != nil || len(waiting) != 2 {
+		t.Fatalf("answers waiting for their source: %+v %v", waiting, err)
+	}
+	for _, a := range waiting {
+		if err := pc.Confirm(ctx(t), a.ID, a.Title == "Typed?", "the question is no longer open in its session"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := lost(); len(got) != 2 || got[0].Title == "Typed?" || got[1].Title == "Typed?" {
+		t.Errorf("lost after one was typed and one was not: %+v", got)
 	}
 }
 

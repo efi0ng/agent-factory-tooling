@@ -67,5 +67,5 @@ func Readers(run Runner) []Reader {
 	if pi == "" {
 		pi = filepath.Join(home, ".pi", "agent")
 	}
-	return []Reader{Claude{Dir: claude}, OpenCode{Run: run}, Pi{Dir: pi}}
+	return []Reader{Claude{Dir: claude}, &OpenCode{Run: run}, Pi{Dir: pi}}
 }

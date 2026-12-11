@@ -155,12 +155,12 @@ func (s *Syncer) work(ctx context.Context, all []Terminal, prev []needsyou.Quest
 			out = append(out, slices.DeleteFunc(slices.Clone(prev), func(q needsyou.Question) bool { return !at(q.Where, t.Address) })...)
 			continue
 		}
-		if t.Blocked() {
-			out = append(out, Blocked(t))
-		}
 		reader := s.readerFor(t.Agent)
 		rec, err := reader.Read(ctx, t, all, s.persistent(t))
 		if err != nil {
+			if t.Blocked() {
+				out = append(out, Blocked(t))
+			}
 			s.log().Warn("a session record could not be read; its questions are kept", "terminal", t.Address, "err", err)
 			out = append(out, slices.DeleteFunc(slices.Clone(prev), func(q needsyou.Question) bool {
 				return !at(q.Where, t.Address) || strings.HasPrefix(q.Session, blockedPrefix)
@@ -168,7 +168,11 @@ func (s *Syncer) work(ctx context.Context, all []Terminal, prev []needsyou.Quest
 			continue
 		}
 		snap.records[t.Address] = rec
-		for _, q := range Open(t, rec, s.persistent(t), deliveries) {
+		open := Open(t, rec, s.persistent(t), deliveries)
+		if t.Blocked() && !slices.ContainsFunc(open, func(q needsyou.Question) bool { return strings.HasPrefix(q.Title, boxPrefix) }) {
+			out = append(out, Blocked(t))
+		}
+		for _, q := range open {
 			if !rec.Certain {
 				q.Where = candidates(t, all)
 			}
