@@ -1,5 +1,9 @@
 # needs-you changelog
 
+## 0.3.2
+
+Rebuilt: it shares the pool protocol package, which gained optional `origin` and `ran` fields. No change in behaviour.
+
 ## 0.3.1
 
 * Windows: a program `needs-you` runs (`hc`, `gh`) gets no console window, and `watch` starts with a hidden console of its own instead of none, so no console window flashes up while the tab runs (VRL-1052). Replace the program and let `watch` restart (it ends when its executable is replaced).

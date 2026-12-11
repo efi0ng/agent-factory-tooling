@@ -1,5 +1,9 @@
 # review changelog
 
+## 0.8.0
+
+`review run` and `review session` take `--asked-by` (`session`, `daemon` or `schedule`) and `--asked-for` (an issue or pull request), and send them with the machine's host name as the pod request's `origin`. When they release their lease, also after a failed or stopped run, they send `ran` (result, harness, model, model cost) and the `--trial` mark for the pod's record. Needs a `pod-pool` that keeps pod records (the fields are optional on the protocol).
+
 ## 0.7.11
 
 No change in what it does: it is rebuilt because the needs-you service package it includes changed (a dismissal of a question whose source is out of reach clears it at once).

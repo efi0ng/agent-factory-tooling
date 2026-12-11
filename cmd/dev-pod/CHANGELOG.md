@@ -1,5 +1,9 @@
 # dev-pod changelog
 
+## 0.6.0
+
+`dev-pod up` takes `--asked-by` (`session`, `daemon` or `schedule`) and `--asked-for` (an issue or pull request), and sends them with the machine's host name as the pod request's `origin`, for the pod's record.
+
 ## 0.5.4
 
 No change in what it does: it is rebuilt because the needs-you service package it includes changed (a dismissal of a question whose source is out of reach clears it at once).
