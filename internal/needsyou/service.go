@@ -122,7 +122,7 @@ func (s *Service) prepare(q Question) (out Question, cut bool, err error) {
 }
 
 // sweep removes what has run out: a pod's list that was not renewed, an answer that was never confirmed (it becomes
-// failed, so its text is kept), and a failed answer kept as long as an answer is.
+// failed, so its text is kept; a dismissal, which has none, goes), and a failed answer kept as long as an answer is.
 func (s *Service) sweep(ctx context.Context, now time.Time) error {
 	sources, err := s.st.sources(ctx)
 	if err != nil {
@@ -143,8 +143,8 @@ func (s *Service) sweep(ctx context.Context, now time.Time) error {
 	}
 	for _, a := range answers {
 		switch {
-		case a.State == StatePending && gone[a.Source]:
-			err = s.st.delete(ctx, answerPrefix+a.ID)
+		case a.State == StatePending && (gone[a.Source] || a.Dismiss && now.Sub(a.At) > s.cfg.answerLife()):
+			err = s.st.delete(ctx, answerPrefix+a.ID) // a dismissal has no text to keep
 		case a.State == StatePending && now.Sub(a.At) > s.cfg.answerLife():
 			a.State, a.FailedAt, a.Reason = StateFailed, a.At.Add(s.cfg.answerLife()), "not collected in time"
 			err = s.st.put(ctx, answerPrefix+a.ID, a)
@@ -252,7 +252,8 @@ func (s *Service) List(ctx context.Context) Reply {
 }
 
 // Answer records the owner's answer to one open question. A question that has cleared or changed is refused, so an
-// answer is never kept for the next one. The same answer again is the one already kept.
+// answer is never kept for the next one. The same answer again is the one already kept. A dismissal of a question
+// whose source is out of reach also takes it off the list at once (VRL-1054).
 func (s *Service) Answer(ctx context.Context, in AnswerIn) Reply {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -311,6 +312,15 @@ func (s *Service) Answer(ctx context.Context, in AnswerIn) Reply {
 	}
 	if err := s.st.put(ctx, answerPrefix+a.ID, a); err != nil {
 		return refuse("could not keep the answer: %v", err)
+	}
+	if a.Dismiss && now.Sub(src.LastSeen) > s.cfg.outOfReach() {
+		// Its session has ended or its source no longer reports (a gone pod, a computer that stopped): nothing would ever
+		// clear the line, so the dismissal does at once. It still waits for the source, which clears the question
+		// itself if it comes back with it.
+		src.Questions = slices.DeleteFunc(src.Questions, func(q Question) bool { return q.Key == a.Key })
+		if err := s.st.put(ctx, sourcePrefix+src.Name, src); err != nil {
+			return refuse("could not keep the answer: %v", err)
+		}
 	}
 	r := ok()
 	r.Answer = &a

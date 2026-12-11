@@ -375,3 +375,64 @@ func TestTwoPullRequestLinesOfOneRepositoryAreTwoLines(t *testing.T) {
 		t.Errorf("two PRs: %+v", got)
 	}
 }
+
+// A question whose source no longer reports (a gone pod, a computer that stopped, so its sessions have ended) goes on
+// a dismissal at once, and only on one: an answer with text, or time, clears nothing. A source still in reach clears
+// its own question. A dismissal never collected goes without a "not delivered" note (VRL-1054).
+func TestADismissalClearsTheQuestionOfASourceThatNoLongerReports(t *testing.T) {
+	r := newRig(t)
+	old, live := r.computer("old"), r.computer("live")
+	if _, err := old.Put(ctx(t), []needsyou.Question{question("s1", "Keep it?", "why"), question("s1", "Drop it?", "why")}); err != nil {
+		t.Fatal(err)
+	}
+	if reply := r.svc.Put(ctx(t), "pod.run-1", needsyou.PutIn{V: needsyou.ProtocolVersion, Questions: []needsyou.Question{question("s1", "Keep it?", "why")}}); !reply.OK {
+		t.Fatal(reply.Error)
+	}
+	r.clock.Advance(10 * time.Minute)
+	if _, err := live.Put(ctx(t), []needsyou.Question{question("s1", "Keep it?", "why")}); err != nil {
+		t.Fatal(err)
+	}
+	dismiss := func(source, title string) {
+		t.Helper()
+		sources, _ := r.ownerClient().List(ctx(t))
+		for _, q := range find(t, sources, source).Questions {
+			if q.Title == title {
+				if _, err := r.ownerClient().Answer(ctx(t), needsyou.AnswerIn{Source: source, Session: q.Session, AgentKey: q.AgentKey, Rev: q.Rev, Dismiss: true}); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+		}
+		t.Fatalf("%s has no open question %q", source, title)
+	}
+	listed := func(source string) needsyou.SourceView {
+		t.Helper()
+		sources, err := r.ownerClient().List(ctx(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return find(t, sources, source)
+	}
+	dismiss("pc.old", "Keep it?")
+	if _, err := r.answerTo("pc.old", "Drop it?", "1"); err != nil {
+		t.Fatal(err)
+	}
+	dismiss("pod.run-1", "Keep it?")
+	dismiss("pc.live", "Keep it?")
+	if got := titles(listed("pc.old")); got != "Drop it?" {
+		t.Errorf("the out-of-reach computer after a dismissal and an answer: %q", got)
+	}
+	if got := titles(listed("pod.run-1")); got != "" {
+		t.Errorf("the gone pod after a dismissal: %q", got)
+	}
+	if got := titles(listed("pc.live")); got != "Keep it?" {
+		t.Errorf("a computer in reach lost its question at the service: %q", got)
+	}
+	if got, _ := old.Collect(ctx(t)); len(got) != 2 {
+		t.Errorf("a computer that comes back collects the dismissal and the answer: %+v", got)
+	}
+	r.clock.Advance(13 * time.Hour)
+	if l := listed("pc.live"); titles(l) != "Keep it?" || len(l.Lost) != 0 || l.Questions[0].Answer != nil {
+		t.Errorf("a dismissal never collected, 13 hours on: %+v", l)
+	}
+}

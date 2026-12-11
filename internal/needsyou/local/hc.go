@@ -23,12 +23,14 @@ type Result struct {
 	Code     int
 }
 
-// ExecRunner runs real programs. HC_TERMINAL_ID is taken out of their environment: with it set from an agent's
-// terminal, `hc send` wraps the text as `<hc from=...>`, and the session would take an answer for another agent's note.
+// ExecRunner runs real programs, with no window on Windows. HC_TERMINAL_ID is taken out of their environment: with it
+// set from an agent's terminal, `hc send` wraps the text as `<hc from=...>`, and the session would take an answer for
+// another agent's note.
 type ExecRunner struct{}
 
 func (ExecRunner) Run(ctx context.Context, name string, args ...string) (Result, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
+	noWindow(cmd)
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "HC_TERMINAL_ID=") {
 			cmd.Env = append(cmd.Env, kv)
