@@ -14,10 +14,11 @@ const blockedPrefix = "terminal:"
 // Open is what one session waits on the owner for, worked out from its record.
 //
 // The questions are the format at the end of the agent's last message; failing that a last message that ends in a
-// question (a plain line). A prompt the owner typed in the tab clears all of them (the agent asks again if it still
+// question (a plain line); a message with the marker whose questions cannot be read is one plain line too, with the
+// message as context (a marker block that also holds readable questions lists only those). A prompt the owner typed in the tab clears all of them (the agent asks again if it still
 // needs one); an answer this program typed clears its own question only, however the session records it. A persistent
 // session (a long-running manager's) keeps what it asked until `Settled:` or an answer clears it, one question at a time, and an owner's
-// prompt clears nothing; it reads no plain lines.
+// prompt clears nothing; it reads no plain lines, but does list a marked message it cannot read.
 func Open(t Terminal, rec Record, persistent bool, deliveries []Delivery) []needsyou.Question {
 	own := ownEntries(rec, deliveries)
 	var open []needsyou.Question
@@ -37,6 +38,11 @@ func Open(t Terminal, rec Record, persistent bool, deliveries []Delivery) []need
 				for _, a := range block.Questions {
 					asked = append(asked, fromAsked(t, rec, a, e.At))
 				}
+			case block.Marked && len(block.Settled) == 0:
+				// The marker is a deliberate ask, so it shows even where plain lines do not (a persistent session).
+				title, ctx := MarkedMessage(e.Text, block)
+				asked = append(asked, needsyou.Question{Session: rec.Session, Title: title, Why: ctx, Group: needsyou.GroupNow,
+					AskedAt: e.At, Where: t.Address, Kind: needsyou.QuestionKind})
 			case !persistent:
 				if title, ctx, ok := PlainQuestion(e.Text); ok {
 					asked = append(asked, needsyou.Question{Session: rec.Session, Title: title, Why: ctx, Group: needsyou.GroupNow,

@@ -18,10 +18,14 @@ type Asked struct {
 	Options                  []needsyou.Option
 }
 
-// Block is what the format at the end of a message holds: its questions, and the titles it says are settled.
+// Block is what the format at the end of a message holds: its questions, and the titles it says are settled. Marked is
+// true when the message has the `**Needs you**` marker at all, and Lead is the first line after it, stripped of
+// markup: what titles a marked message that holds no question or settled title.
 type Block struct {
 	Questions []Asked
 	Settled   []string
+	Marked    bool
+	Lead      string
 }
 
 var (
@@ -35,7 +39,8 @@ var (
 
 // ParseBlock reads the owner-question format from the end of text: from the last `**Needs you**` line outside a code
 // fence. Lettered questions (`**Question A:**`), `**Later:**` and `**Settled:**` are read; an answer's `(recommended)`
-// marks it. ok is false when there is no block or it holds no question or settled title.
+// marks it. ok is false when there is no block or it holds no question or settled title (Marked still says whether the
+// marker was there).
 func ParseBlock(text string) (b Block, ok bool) {
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	start, fenced := -1, false
@@ -50,6 +55,7 @@ func ParseBlock(text string) (b Block, ok bool) {
 	if start < 0 {
 		return Block{}, false
 	}
+	b.Marked = true
 	var cur *Asked
 	var inWhy bool
 	flush := func() {
@@ -59,6 +65,9 @@ func ParseBlock(text string) (b Block, ok bool) {
 		cur, inWhy = nil, false
 	}
 	for _, l := range lines[start+1:] {
+		if b.Lead == "" && !ruleRe.MatchString(l) {
+			b.Lead = strings.TrimSpace(strings.Trim(strings.TrimSpace(l), "*_#> "))
+		}
 		if ruleRe.MatchString(l) || strings.TrimSpace(l) == "" {
 			inWhy = false
 			continue
@@ -100,6 +109,17 @@ func ParseBlock(text string) (b Block, ok bool) {
 	}
 	flush()
 	return b, len(b.Questions) > 0 || len(b.Settled) > 0
+}
+
+// MarkedMessage is the one line for a message that has the `**Needs you**` marker but holds no question or settled
+// title that ParseBlock can read: the first line after the marker is the title (it is the same on every run, so the
+// line is not sent again and an answer still matches it) and the message, cut at its front, the context.
+func MarkedMessage(text string, b Block) (title, context string) {
+	title = cutFront(b.Lead, 160)
+	if title == "" {
+		title = "Needs you: read its message"
+	}
+	return title, cutFront(strings.TrimSpace(text), 1200)
 }
 
 func parseOption(s string) needsyou.Option {

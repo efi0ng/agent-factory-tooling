@@ -393,3 +393,22 @@ func TestAPullRequestHasOneLine(t *testing.T) {
 		t.Errorf("merged lines: %q", titles)
 	}
 }
+
+// A message with the marker whose questions cannot be read is one line with the message as context, in a persistent
+// session too; a block that reads is still its questions.
+func TestAMarkedMessageThatCannotBeReadIsOneLine(t *testing.T) {
+	unread := "Two things block the release.\n\n---\n**Needs you**\n\n**A. Where does the config live?**\n1. In the repo (recommended)\n2. In the home folder\n\n**B. Which port?**\n1. 8080\n2. 9090\n\nReply like A1 B1, or in your own words.\n\n---"
+	readable := "---\n**Needs you**\n\n**Question:** Keep the rules?\n1. **Yes:** a\n\n---"
+	for _, persistent := range []bool{false, true} {
+		rec := Record{Session: "s", Certain: true, Events: []Event{{Text: unread}}}
+		open := Open(Terminal{Address: "t1"}, rec, persistent, nil)
+		if len(open) != 1 || open[0].Title != "A. Where does the config live?" || !strings.Contains(open[0].Why, "Reply like A1 B1") ||
+			!strings.Contains(open[0].Why, "Two things block") || len(open[0].Options) != 0 {
+			t.Errorf("persistent=%v: unreadable marked message: %+v", persistent, open)
+		}
+	}
+	open := Open(Terminal{Address: "t1"}, Record{Session: "s", Certain: true, Events: []Event{{Text: readable}}}, false, nil)
+	if len(open) != 1 || open[0].Title != "Keep the rules?" || len(open[0].Options) != 1 {
+		t.Errorf("a block that reads: %+v", open)
+	}
+}
