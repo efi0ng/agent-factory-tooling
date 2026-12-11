@@ -11,11 +11,37 @@ import (
 // WatchEvery is how often watch looks at the sessions.
 const WatchEvery = 10 * time.Second
 
-// Watch runs Sync every interval until ctx ends, one at a time (callers hold the watch lock). A run's typing goes on in
+// ExecutableReplaced returns a check that is true once the file at path is no longer the one it was when this was called:
+// install puts a new binary in its place (on Windows after moving the running one aside), and a watch that kept going would
+// run the old code for good. A file that is missing is taken as replaced only when it is missing on two checks in a row,
+// so the moment of an install does not end a watch that the new file would have kept. A path that cannot be read at the
+// start gives a check that is never true.
+func ExecutableReplaced(path string) func() bool {
+	first, err := os.Stat(path)
+	if err != nil {
+		return func() bool { return false }
+	}
+	missed := false
+	return func() bool {
+		now, err := os.Stat(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				was := missed
+				missed = true
+				return was
+			}
+			return false
+		}
+		missed = false
+		return !os.SameFile(first, now)
+	}
+}
+
+// Watch runs Sync every interval until ctx ends or replaced (when not nil) says the program was replaced, one at a time (callers hold the watch lock). A run's typing goes on in
 // the background, so a draft that holds `hc send` for up to a minute does not hold up the list; a typing still going
 // when the next run comes is left alone: the delivery lock would refuse the second one anyway. Each merged list goes to
 // out.
-func (s *Syncer) Watch(ctx context.Context, interval time.Duration, out func(Merged)) {
+func (s *Syncer) Watch(ctx context.Context, interval time.Duration, out func(Merged), replaced func() bool) {
 	var typing atomic.Bool
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
@@ -31,6 +57,10 @@ func (s *Syncer) Watch(ctx context.Context, interval time.Duration, out func(Mer
 					deliver(ctx)
 				}()
 			}
+		}
+		if replaced != nil && replaced() {
+			s.log().Info("the program was replaced; ending so the next start runs the new one")
+			return
 		}
 		select {
 		case <-ctx.Done():

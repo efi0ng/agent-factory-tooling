@@ -241,7 +241,11 @@ func watchCommand(ctx context.Context, args []string, out, errs io.Writer) error
 	defer lock.Release()
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	c.syncer(splitOnly(*only), slog.New(slog.NewTextHandler(errs, nil))).Watch(ctx, local.WatchEvery, func(local.Merged) {})
+	var replaced func() bool
+	if exe, err := os.Executable(); err == nil {
+		replaced = local.ExecutableReplaced(exe)
+	}
+	c.syncer(splitOnly(*only), slog.New(slog.NewTextHandler(errs, nil))).Watch(ctx, local.WatchEvery, func(local.Merged) {}, replaced)
 	return nil
 }
 
