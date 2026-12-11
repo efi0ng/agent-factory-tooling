@@ -19,8 +19,8 @@ lost broker connection) exits 1 and writes no result: the pool may already have 
 read it as "nothing was paid".
 
 ```
-review run --config F --plan P --branch B --head SHA --prompt FILE --triage-prompt FILE --result FILE [--heartbeat FILE] [--trial]
-review session --config F --plan P --branch B --head SHA --prompt FILE --result FILE [--heartbeat FILE] [--trial] [--after-arg ARG]...
+review run --config F --plan P --branch B --head SHA --prompt FILE --triage-prompt FILE --result FILE [--heartbeat FILE] [--trial] [--asked-by BY] [--asked-for WHAT]
+review session --config F --plan P --branch B --head SHA --prompt FILE --result FILE [--heartbeat FILE] [--trial] [--asked-by BY] [--asked-for WHAT] [--after-arg ARG]...
 review needed --base REF --exclude GLOBS --min-lines N [--repo DIR]
 review rate --records DIR
 ```
@@ -73,6 +73,8 @@ and no `[[tests]]` is one `pytest` entry, as before; giving both forms is an err
 
 The harness's output is read as a JSON event stream in which `message_end` events of the assistant carry
 `usage.{input,output,cacheRead,cacheWrite,cost.total}`; that is how the model's spend is counted.
+
+Pod record: `--asked-by` (`session`, `daemon` or `schedule`) and `--asked-for` (an issue or pull request, free text) go to the pool with this machine's host name as the request's `origin`, for the pod's record; without them the pool reads "unknown". When it releases its lease, also after a failed or stopped run, the tool sends `ran` (`result` "ran" or "not run", the harness's first report line, the model and its cost in dollars) and the `--trial` mark, which the pool keeps in the pod's record. A review killed before the release sends neither.
 
 Heartbeat: with `--heartbeat FILE` the tool replaces that JSON file (a temporary name in its folder, renamed, a few tries
 on Windows) once a minute and at each stage change, from the first request to the end: `time`, `run`, `plan`, `head`,

@@ -14,6 +14,7 @@ import (
 	"github.com/efi0ng/agent-factory-tooling/internal/devpod/config"
 	"github.com/efi0ng/agent-factory-tooling/internal/interrupt"
 	"github.com/efi0ng/agent-factory-tooling/internal/podssh"
+	"github.com/efi0ng/agent-factory-tooling/internal/pool"
 )
 
 // upOut is what `up` prints with --json: the pod and how to log in to it.
@@ -26,7 +27,9 @@ type upOut struct {
 func upCommand(args []string, out io.Writer) error {
 	var cfgFile, plan, harness string
 	var gpu, latest, asJSON bool
+	var origin func() (*pool.Origin, error)
 	if _, err := parse("up", args, func(f *flag.FlagSet) {
+		origin = pool.OriginFlags(f)
 		f.StringVar(&cfgFile, "config", "", "the project's dev-pod file")
 		f.StringVar(&plan, "plan", "", "the plan's name (a plain name)")
 		f.StringVar(&harness, "harness", "", strings.Join(config.Harnesses, ", "))
@@ -37,6 +40,10 @@ func upCommand(args []string, out io.Writer) error {
 		return err
 	}
 	cfg, err := config.Load(cfgFile)
+	if err != nil {
+		return usageError(err.Error())
+	}
+	asked, err := origin()
 	if err != nil {
 		return usageError(err.Error())
 	}
@@ -54,7 +61,7 @@ func upCommand(args []string, out io.Writer) error {
 	}
 	ctx, stop := interrupt.Context()
 	defer stop()
-	up, err := devpod.Bring(ctx, deps, cfg, devpod.UpRequest{Plan: plan, Harness: harness, GPU: gpu, Latest: latest, PublicKey: own.PublicKey(), Secrets: secrets})
+	up, err := devpod.Bring(ctx, deps, cfg, devpod.UpRequest{Plan: plan, Harness: harness, GPU: gpu, Latest: latest, PublicKey: own.PublicKey(), Secrets: secrets, Origin: asked})
 	if err != nil {
 		return err
 	}

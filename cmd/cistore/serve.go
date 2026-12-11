@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/signal"
@@ -34,6 +35,8 @@ const jobsAccount = "CISTORE_JOBS"
 type bucketAPI interface {
 	List(ctx context.Context, prefix string) ([]s3.Object, error)
 	Presign(method, key string, ttl time.Duration, signed map[string]string) string
+	Head(ctx context.Context, key string) (s3.Object, error)
+	Put(ctx context.Context, key string, body io.Reader, size int64, sha, md5 string) error
 }
 
 // jobServer answers token requests and the jobs' link and written subjects, and the broker's auth callout. State
@@ -381,6 +384,10 @@ func (a *app) serveUntil(ctx context.Context, args []string) error {
 	if cfg.Broker.URL == "" || sv.IssuerSeedFile == "" || sv.FolderPrefix == "" || len(sv.Kinds)+len(sv.ReportKinds) == 0 || sv.PodTag == "" || sv.ClientID == "" || sv.ClientSecret == "" {
 		return usageErr("config: serve needs [broker] url and [serve] issuer_seed_file, folder_prefix, kinds, pod_tag, client_id and client_secret")
 	}
+	recordsDir, recordsFolder, err := a.recordsSettings()
+	if err != nil {
+		return err
+	}
 	seed, err := os.ReadFile(secretfile.Paths(sv.IssuerSeedFile, a.environ, a.home)[0])
 	if err != nil {
 		return usageErr("the issuer seed file cannot be read")
@@ -429,7 +436,18 @@ func (a *app) serveUntil(ctx context.Context, args []string) error {
 	if a.ready != nil {
 		a.ready()
 	}
+	kept := make(chan struct{})
+	if recordsDir != "" {
+		keeper := &recordKeeper{dir: recordsDir, prefix: recordsFolder, bucket: bucket, report: s.reportOf, logf: s.logf, every: a.recordsEvery, logged: map[string]bool{}}
+		if keeper.every <= 0 {
+			keeper.every = recordsEvery
+		}
+		go func() { keeper.run(ctx); close(kept) }()
+	} else {
+		close(kept)
+	}
 	fmt.Fprintln(a.out, "cistore serve: running")
 	<-ctx.Done()
+	<-kept
 	return nc.Drain()
 }

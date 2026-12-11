@@ -26,6 +26,7 @@ type UpRequest struct {
 	GPU, Latest   bool
 	PublicKey     string // the caller's own key, for root's and the work user's authorized_keys
 	Secrets       []Secret
+	Origin        *pool.Origin // where the request came from, for the pod's record; nil reads "unknown"
 }
 
 // Up is a pod ready for a session.
@@ -62,7 +63,7 @@ func Bring(ctx context.Context, d Deps, c config.Config, q UpRequest) (Up, error
 	}
 	var last string
 	in := pool.RequestIn{V: pool.ProtocolVersion, Plan: q.Plan, Branch: q.Harness, Run: "dev-" + d.Clock.Now().UTC().Format("20060102-150405"),
-		Kind: pool.KindDev, CPU: !q.GPU, RefuseIfFull: true}
+		Kind: pool.KindDev, CPU: !q.GPU, RefuseIfFull: true, Origin: q.Origin}
 	reply, outcome := rounds.Ask(ctx, d.Agent, d.Clock, in, c.Wait(), 0, func(line string) { last = line })
 	if outcome != rounds.Granted {
 		return Up{}, errors.New(last)
