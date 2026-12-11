@@ -136,7 +136,7 @@ func TestADismissedOrAnsweredQuestionStaysGoneAfterTheDeliveryMemoryIsPruned(t *
 	r.bus.answer("a1", "sess-a", "Answered?", "yes")
 	r.run() // dismisses; types the answer
 	r.run() // sees the prompt, confirms
-	if len(r.hc.sent) != 1 || r.hc.sent[0] != "t1: yes" || r.bus.confirmed["d1"] != "delivered" || r.bus.confirmed["a1"] != "delivered" {
+	if len(r.hc.sent) != 1 || r.hc.sent[0] != "t1: "+slug("Answered?")+": yes" || r.bus.confirmed["d1"] != "delivered" || r.bus.confirmed["a1"] != "delivered" {
 		t.Fatalf("typed %v, confirmed %v: the dismissal types nothing and both are delivered", r.hc.sent, r.bus.confirmed)
 	}
 	if got := titlesOf(r.run()); got != "" {
@@ -175,5 +175,80 @@ func TestAnOpenCodeQuestionPastSixtyMessagesStaysListed(t *testing.T) {
 		if got := titlesOf(r.run()); got != "Old one?" {
 			t.Errorf("v2=%v: %q", v2, got)
 		}
+	}
+}
+
+// An answer is typed with its key in front, so an agent with several open questions never settles another one for it.
+func TestAnAnswerIsTypedWithItsKey(t *testing.T) {
+	r := newRig(t)
+	r.addClaude("t1", 101, "sess-a")
+	r.claude.say("sess-a", format("First?")+"\n"+format("Second?"))
+	r.run()
+	r.bus.answer("a1", "sess-a", "Second?", "go ahead")
+	r.run()
+	if len(r.hc.sent) != 1 || !strings.HasPrefix(r.hc.sent[0], "t1: "+slug("Second?")+": ") || !strings.HasSuffix(r.hc.sent[0], "go ahead") {
+		t.Errorf("typed %v; the text starts with the question's key", r.hc.sent)
+	}
+}
+
+// A question of a session that shares its folder only goes to its tab, yet the owner may dismiss it; a question box's line
+// may not be dismissed.
+func TestASharedFolderQuestionCanBeDismissedAndAQuestionBoxCannot(t *testing.T) {
+	r := newRig(t)
+	oc := &fakeOpenCode{cwd: "/work"}
+	oc.say(format("Which one?"))
+	r.s.Readers = append(r.s.Readers, &OpenCode{Run: oc})
+	r.hc.set(Terminal{Address: "t3", Agent: "opencode", Cwd: "/work"})
+	r.hc.set(Terminal{Address: "t4", Agent: "opencode", Cwd: "/work"})
+	var lines []needsyou.Question
+	for _, q := range r.run().Sources[0].Questions {
+		lines = append(lines, q.Question)
+	}
+	if len(lines) != 1 || lines[0].Kind != needsyou.KindGoToTab || !lines[0].Asked {
+		t.Fatalf("the shared-folder question: %+v; it is a go-to-tab line that was asked", lines)
+	}
+	r.bus.dismiss("d1", "ses_1", slug("Which one?"))
+	r.run() // dismisses
+	if got := titlesOf(r.run()); got != "" || r.bus.confirmed["d1"] != "delivered" {
+		t.Errorf("after the dismissal: %q, confirmed %q", got, r.bus.confirmed["d1"])
+	}
+
+	oc.box("Pick a pet?")
+	m := r.run()
+	if q := m.Sources[0].Questions[0]; q.Asked || q.Kind != needsyou.KindGoToTab {
+		t.Fatalf("a question box line: %+v", q.Question)
+	}
+	r.bus.dismiss("d2", "ses_1", "Question box: Pick a pet?")
+	r.run()
+	if got := titlesOf(r.run()); got != "Question box: Pick a pet?" || !strings.Contains(r.bus.confirmed["d2"], "only a question") {
+		t.Errorf("the box line: %q, confirmed %q; it stays", got, r.bus.confirmed["d2"])
+	}
+}
+
+// A long OpenCode 2.x session is read whole once; after that a tick asks for its newest page only, and a question asked far
+// back stays listed. A session that moved on by more than a page between ticks is read back again.
+func TestALongOpenCodeSessionIsReadWithOneCallAfterTheFirstTick(t *testing.T) {
+	r := newRig(t)
+	oc := &fakeOpenCode{cwd: "/work", v2: true}
+	oc.say(format("Old one?"))
+	for i := 0; i < 450; i++ {
+		oc.prompt("go on", false)
+	}
+	r.s.Readers = []Reader{&OpenCode{Run: oc}}
+	r.hc.set(Terminal{Address: "t1", Agent: "opencode", Cwd: "/work"})
+	if got := titlesOf(r.run()); got != "Old one?" || oc.messageCalls != 3 {
+		t.Fatalf("first tick: %q after %d message calls, want the question after 3", got, oc.messageCalls)
+	}
+	oc.say("Working.")
+	oc.messageCalls = 0
+	if got := titlesOf(r.run()); got != "Old one?" || oc.messageCalls != 1 {
+		t.Errorf("second tick: %q after %d message calls, want the question after 1", got, oc.messageCalls)
+	}
+	for i := 0; i < 250; i++ {
+		oc.prompt("and on", false)
+	}
+	oc.messageCalls = 0
+	if got := titlesOf(r.run()); got != "Old one?" || oc.messageCalls != 4 {
+		t.Errorf("after 250 new messages: %q after %d message calls, want the question after 4 (read back)", got, oc.messageCalls)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -20,6 +21,9 @@ type OpenCode struct {
 	Bin string // the program, "opencode" when empty
 
 	viaAPI atomic.Bool // the last read that worked was by the 2.x API
+
+	mu   sync.Mutex
+	seen map[string][]apiEntry // by session: the messages the API gave, oldest first
 }
 
 // errNoSession is no session of the terminal yet; it is the same for every version, so the other is not tried.
