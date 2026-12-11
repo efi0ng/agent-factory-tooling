@@ -1,5 +1,9 @@
 # needs-you changelog
 
+## 0.1.1
+
+needs-you now lists a message that ends with the `**Needs you**` marker even when it holds no `**Question:**` field it can read (for example lettered headings with numbered answers) and does not end in a question mark. It shows as one line titled by the first line after the marker, with the message as its context and the reply box. A persistent (PM) session shows such a message too, though it still reads no plain question lines. A marker block that also has readable questions lists only those.
+
 ## 0.1.0
 
 New tool `needs-you`: what waits on the owner, in one list. `needs-you serve --config F` is the service; it answers `needsyou.pc.<computer>.put|collect|confirm`, `needsyou.pod.<pod>.put|collect|confirm`, `needsyou.list` and `needsyou.answer` on the pod pool's broker and keeps everything in its own JetStream bucket, `needsyou`, which only it writes.

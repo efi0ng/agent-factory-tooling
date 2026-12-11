@@ -1,2 +1,0 @@
-PATCH
-needs-you now lists a message that ends with the `**Needs you**` marker even when it holds no `**Question:**` field it can read (for example lettered headings with numbered answers) and does not end in a question mark. It shows as one line titled by the first line after the marker, with the message as its context and the reply box. A persistent (PM) session shows such a message too, though it still reads no plain question lines. A marker block that also has readable questions lists only those.
