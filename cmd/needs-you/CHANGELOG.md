@@ -1,5 +1,10 @@
 # needs-you changelog
 
+## 0.3.1
+
+* Windows: a program `needs-you` runs (`hc`, `gh`) gets no console window, and `watch` starts with a hidden console of its own instead of none, so no console window flashes up while the tab runs (VRL-1052). Replace the program and let `watch` restart (it ends when its executable is replaced).
+* `serve`: a dismissal of a question whose source is out of reach (a gone pod, a computer that stopped reporting, so its sessions have ended) takes it off the list at once; it still waits for the source, which clears the question itself if it comes back. A dismissal never collected goes after `answer_hours` with no "not delivered" note. Nothing else clears by itself (VRL-1054). The Droplet's service takes it with the next `ci_box update` or remake.
+
 ## 0.3.0
 
 An answer is typed into its session with its key in front (`VRL-989-rules: Drop them`), so an agent with several open questions knows which one it answers; the tool clears that question itself, as before. A question from a session that shares its folder with another (it only goes to its tab) can now be dismissed: the list carries a new `asked` field on an agent's own questions (a pull request, a blocked terminal and a question box are not). Install the new `needs-you` on the service as well as the computers, or that field is dropped on the way.
