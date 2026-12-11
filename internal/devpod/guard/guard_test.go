@@ -13,6 +13,10 @@ import (
 	"github.com/efi0ng/agent-factory-tooling/internal/devpod/guard"
 )
 
+// aliveChildren lists the recorded children still running: a pid that exists and is not a zombie
+// (an init that does not reap leaves killed orphans as Z, which kill -0 still finds).
+const aliveChildren = `for pid in $(cat "$DIR/children"); do if [ -r /proc/$pid/status ] && ! grep -q '^State:[[:space:]]*Z' /proc/$pid/status; then echo "alive $pid"; fi; done; echo checked`
+
 func tool(t *testing.T, name string) string {
 	t.Helper()
 	path, err := exec.LookPath(name)
@@ -499,7 +503,7 @@ EOF
 chmod +x "$DIR/` + name + `"
 `
 	}
-	alive := `for pid in $(cat "$DIR/children"); do if kill -0 "$pid" 2>/dev/null; then echo "alive $pid"; fi; done; echo checked`
+	alive := aliveChildren
 	t.Run("a hung look: the marker stays, it and its child are killed", func(t *testing.T) {
 		out := drive(t, work, hang("hung-look.sh")+`step 0; step 1800; `+alive, append(reporting(t, ""), "LOOK=@dir@/hung-look.sh", "LOOK_S=1", "KILL_S=1", "IDLE_S=1800")...)
 		if strings.Contains(out, "cleared") || strings.Contains(out, "alive") || !strings.HasSuffix(out, "checked") {
@@ -627,7 +631,7 @@ func TestAPodWithAQuestionOpenIsKeptAndAFailingOrHungSyncKeepsNoPodAndNeverHolds
 	})
 	t.Run("a hung sync is killed with its children and holds up no report or removal", func(t *testing.T) {
 		hang := `echo start >>"$DIR/starts"; sleep 300 & echo $! >>"$DIR/children"; sleep 300`
-		out := run(t, hang, `step 0; step 60; step 300; sleep 3; `+`for pid in $(cat "$DIR/children"); do if [ -r /proc/$pid/status ] && ! grep -q '^State:[[:space:]]*Z' /proc/$pid/status; then echo "alive $pid"; fi; done; echo checked`,
+		out := run(t, hang, `step 0; step 60; step 300; sleep 3; `+aliveChildren,
 			"NOSETTLE=1", "NEEDS_S=1")
 		if !strings.Contains(out, "300 cleared") || strings.Contains(out, "alive") || !strings.HasSuffix(out, "checked") || len(reportsIn(t, out)) < 2 {
 			t.Fatalf("%s", out)
