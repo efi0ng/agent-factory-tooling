@@ -146,8 +146,8 @@ func brokerConfig(args []string, out, errs io.Writer) error {
 	if err := brokerconf.Write(*dir, cfg.Broker, nil); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "wrote %s, the logins %s, %s, %s, %s, %s, %s (job-runner serve) and %s (job-runner start, get, list, stop), and %s in %s\n",
+	fmt.Fprintf(out, "wrote %s, the logins %s, %s, %s, %s, %s, %s (job-runner serve) and %s (job-runner start, get, list, stop), %s (needs-you serve), %s (the owner's computers) and %s in %s\n",
 		brokerconf.ConfigFile, brokerconf.PoolCred, brokerconf.AgentCred, brokerconf.MonitorCred, brokerconf.ServeCred, brokerconf.DriverCred,
-		brokerconf.JobsCred, brokerconf.CallerCred, brokerconf.IssuerSeedFile, *dir)
+		brokerconf.JobsCred, brokerconf.CallerCred, brokerconf.NeedsYouCred, brokerconf.OwnerCred, brokerconf.IssuerSeedFile, *dir)
 	return nil
 }
