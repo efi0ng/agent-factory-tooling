@@ -71,6 +71,7 @@ type app struct {
 	join         joinFunc                       // client mode's tailnet join; joinTailnet when nil
 	startSession func(jobPath string) error     // starts the job's session; a detached `cistore session` when nil
 	now          func() time.Time               // serve's clock; time.Now when nil
+	recordsEvery time.Duration                  // how often serve stores the pod records; 10 s when 0
 	ready        func()                         // called once serve is subscribed
 	peerUID      func(net.Conn) (uint32, error) // who is on the other end of a session socket; socketPeerUID when nil
 }

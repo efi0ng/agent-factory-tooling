@@ -36,7 +36,9 @@ func (p *Pool) Run(ctx context.Context) {
 // that is down).
 func (p *Pool) Tick(ctx context.Context) {
 	now := p.now()
-	var ended, stale, capped []*pod
+	type doomed struct{ name, why string }
+	var ended []*pod
+	var stale, capped []doomed
 	p.mu.Lock()
 	kept := p.waiters[:0]
 	for _, w := range p.waiters {
@@ -52,7 +54,12 @@ func (p *Pool) Tick(ctx context.Context) {
 		case l.held() && !now.Before(l.Expires):
 			p.log.Info("lease not renewed in time", "plan", l.Plan, "pod", l.Pod)
 			if pd := p.pods[l.Pod]; pd.dev() {
-				capped = append(capped, pd) // its lease ran to the cap
+				why := WhyLapsed
+				if l.Confirmed {
+					why = WhyCap // its lease ran to the cap
+				}
+				pd.Reason = firstOf(pd.Reason, why)
+				capped = append(capped, doomed{pd.Name, why})
 			}
 			ended = append(ended, p.pods[l.Pod])
 			p.endLeaseLocked(hash, now)
@@ -63,17 +70,23 @@ func (p *Pool) Tick(ctx context.Context) {
 	}
 	for _, pd := range p.pods {
 		if pd.dev() { // the cap is the service's own, whatever the pod's watchdog does; the idle backstop skips a dev pod
-			due := !now.Before(pd.Started.Add(p.cfg.devCap())) || (!pd.Found && pd.Lease == "" && now.Sub(pd.IdleSince) >= devUnclaimed)
+			atCap := !now.Before(pd.Started.Add(p.cfg.devCap()))
+			due := atCap || (!pd.Found && pd.Lease == "" && now.Sub(pd.IdleSince) >= devUnclaimed)
 			if pd.ready && !pd.Removing && !p.downLocked(pd.Provider) && due {
+				why := WhyUnclaimed
+				if atCap {
+					why = WhyCap
+				}
 				pd.Removing = true
+				pd.Reason = firstOf(pd.Reason, why)
 				p.savePod(pd)
-				capped = append(capped, pd)
+				capped = append(capped, doomed{pd.Name, why})
 			}
 			continue
 		}
 		if pd.ready && !pd.Removing && pd.Lease == "" && !p.downLocked(pd.Provider) && !pd.IdleSince.IsZero() && now.Sub(pd.IdleSince) >= p.cfg.removeAfter() {
 			pd.Removing = true
-			stale = append(stale, pd)
+			stale = append(stale, doomed{pd.Name, WhyIdle})
 		}
 	}
 	p.dispatchLocked()
@@ -88,13 +101,13 @@ func (p *Pool) Tick(ctx context.Context) {
 	for _, pd := range ended {
 		p.unmark(ctx, pd)
 	}
-	for _, pd := range capped {
-		p.log.Info("removing a dev pod at its cap", "pod", pd.Name)
-		p.removePod(ctx, pd.Name)
+	for _, d := range capped {
+		p.log.Info("removing a dev pod at its cap", "pod", d.name)
+		p.removePod(ctx, d.name, d.why)
 	}
-	for _, pd := range stale {
-		p.log.Info("removing a pod idle past the backstop", "pod", pd.Name)
-		p.removePod(ctx, pd.Name)
+	for _, d := range stale {
+		p.log.Info("removing a pod idle past the backstop", "pod", d.name)
+		p.removePod(ctx, d.name, d.why)
 	}
 	for _, prov := range due {
 		p.reconcile(ctx, prov)
@@ -113,8 +126,9 @@ func (p *Pool) settlingLocked(hash string) bool {
 
 // removePod removes a pod through its provider and forgets it once that worked. It leaves a pod whose removal failed
 // recorded, marked and saved: it is never granted, and the next list of its provider that answers removes it again. A
-// pod already being removed, or gone, is left alone.
-func (p *Pool) removePod(ctx context.Context, name string) {
+// pod already being removed, or gone, is left alone. The reason is kept with the pod if none is known yet, and saved
+// with it when the removal fails, so a restart before the provider stops listing the pod still knows it.
+func (p *Pool) removePod(ctx context.Context, name, why string) {
 	p.mu.Lock()
 	pd := p.pods[name]
 	if pd == nil || pd.busy {
@@ -122,6 +136,7 @@ func (p *Pool) removePod(ctx context.Context, name string) {
 		return
 	}
 	pd.busy = true
+	pd.Reason = firstOf(pd.Reason, why)
 	p.mu.Unlock()
 	err := p.removeThrough(ctx, p.byName[pd.Provider], name)
 	p.mu.Lock()
@@ -136,7 +151,7 @@ func (p *Pool) removePod(ctx context.Context, name string) {
 		return
 	}
 	if p.pods[name] == pd {
-		p.forgetLocked(pd)
+		p.forgetLocked(pd, why, p.now())
 	}
 	p.dispatchLocked() // the room it leaves may go to a waiting request
 }
@@ -148,19 +163,36 @@ func (p *Pool) removeThrough(ctx context.Context, prov Provider, name string) er
 	return prov.Remove(ctx, name)
 }
 
-// forgetLocked drops a pod that is gone, ending its lease and settling its idle charge.
-func (p *Pool) forgetLocked(pd *pod) {
-	now := p.now()
-	if pd.Lease != "" {
-		p.endLeaseLocked(pd.Lease, now)
+// firstOf is the first non-empty text: a pod's first known reason stays.
+func firstOf(first, then string) string {
+	if first != "" {
+		return first
 	}
-	p.chargeIdleLocked(pd, now)
+	return then
+}
+
+// forgetLocked drops a pod that is gone, ending its lease and settling its idle charge, and hands its record on. Every
+// path that ends a pod comes here with its reason; the first reason known (kept on the pod) wins, and a pod nobody
+// can explain is "gone". end is when it ended: now, or for a pod that vanished the provider's last listing of it. The
+// record of a failed rental was written when it failed.
+func (p *Pool) forgetLocked(pd *pod, why string, end time.Time) {
+	if pd.Lease != "" {
+		p.endLeaseLocked(pd.Lease, end)
+	}
+	p.chargeIdleLocked(pd, end)
 	delete(p.pods, pd.Name)
 	p.dropKey(podPrefix + pd.Name)
+	if pd.Reason == WhyRentalFailed {
+		return
+	}
+	p.saveRecord(recordOf(pd, firstOf(firstOf(pd.Reason, why), WhyGone), end))
 }
 
 // reconcileEvery is how often Tick compares its records with the providers.
 const reconcileEvery = 15 * time.Second
+
+// listedEvery is the most often a pod's last listing is saved: a restart loses at most that much of its time.
+const listedEvery = time.Minute
 
 // reconcile lists one provider's pods, records whether it answered, and when it did compares the list with the records:
 // it forgets each recorded pod the provider no longer lists (its own watchdog removed it: such a pod is never granted),
@@ -187,6 +219,7 @@ func (p *Pool) reconcile(ctx context.Context, prov Provider) {
 		return
 	}
 	p.recordLocked(name, nil)
+	now := p.now()
 	listed := map[string]bool{}
 	var unknown, found, marked []string
 	for _, n := range names {
@@ -203,9 +236,22 @@ func (p *Pool) reconcile(ctx context.Context, prov Provider) {
 		}
 	}
 	for n := range before {
+		if pd := p.pods[n]; pd != nil && listed[n] {
+			pd.Listed = now
+			if now.Sub(pd.listSaved) >= listedEvery {
+				pd.listSaved = now
+				p.savePod(pd)
+			}
+		}
+	}
+	for n := range before {
 		if pd := p.pods[n]; pd != nil && !listed[n] {
 			p.log.Warn("a recorded pod is gone from its provider", "pod", n)
-			p.forgetLocked(pd)
+			end := pd.Listed
+			if end.IsZero() {
+				end = p.now()
+			}
+			p.forgetLocked(pd, p.goneWhyLocked(pd, p.now()), end)
 		}
 	}
 	for n, pd := range p.pods {
@@ -229,7 +275,7 @@ func (p *Pool) reconcile(ctx context.Context, prov Provider) {
 		p.log.Info("removed a pod with no record", "pod", n)
 	}
 	for _, n := range marked {
-		p.removePod(ctx, n)
+		p.removePod(ctx, n, "")
 	}
 }
 
@@ -268,7 +314,8 @@ func (p *Pool) adopt(ctx context.Context, prov Provider, name string) {
 	if started.IsZero() {
 		started = p.now()
 	}
-	pd := &pod{Name: name, Provider: prov.Name(), Machine: m, Started: started, Kind: KindDev, Found: true, ready: true}
+	pd := &pod{Name: name, Provider: prov.Name(), Machine: m, Started: started, Kind: KindDev, Found: true, ready: true,
+		Ready: p.now(), Listed: p.now()}
 	p.pods[name] = pd
 	p.savePod(pd)
 	p.log.Info("recorded a dev pod with no record", "pod", name)

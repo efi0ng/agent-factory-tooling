@@ -121,6 +121,7 @@ type env struct {
 	stop    func() // ends the running serve
 	// peerUID, when set, is who a started session takes the caller of its socket to be (a test is not root).
 	peerUID func(net.Conn) (uint32, error)
+	environ []string // serve's environment
 }
 
 func newEnv(t *testing.T) *env {
@@ -173,7 +174,7 @@ func (e *env) startServe() {
 	ready := make(chan struct{})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	a := &app{out: &syncBuffer{}, errs: e.errs, home: e.dir, now: e.clock.Now, ready: func() { close(ready) }}
+	a := &app{out: &syncBuffer{}, errs: e.errs, home: e.dir, now: e.clock.Now, environ: e.environ, recordsEvery: 20 * time.Millisecond, ready: func() { close(ready) }}
 	go func() { done <- a.serveUntil(ctx, []string{"--config", e.config, "--secrets-file", e.secrets}) }()
 	var once sync.Once
 	e.stop = func() {

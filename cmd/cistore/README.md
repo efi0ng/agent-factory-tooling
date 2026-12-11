@@ -125,6 +125,10 @@ values; lines end at CR, CRLF or LF only. A line outside the format is refused b
 * `token`: connects with the driver login, asks `serve` (10 s in all) and writes `{"token","ts_auth_key","broker"}` to
   `--out` with mode 0600 (`broker` is `[broker] url`, which the job must reach over the tailnet). The values go nowhere else: not stdout, not stderr. `--ttl` defaults to the 12 h maximum.
 
+## Pod records
+
+With `CISTORE_POD_RECORDS` (a folder, the one `pod-pool serve` writes its records to with `POD_POOL_RECORDS`) and `CISTORE_POD_RECORDS_FOLDER` (the bucket folder to keep them in, such as `ci-logs/pods`) in `serve`'s environment, `serve` looks at the folder every 10 seconds and, for each `<YYYYMMDD-HHMMSS>-<pod>.json` record file, adds the last report it holds for the job of the pod's name (as sent, 8 KB at most) and stores it at `FOLDER/<YYYY-MM>/<file name>`, then deletes the file. The two settings are set together or not at all. A record whose key already holds an object is not written again (a bucket with Object Lock keeps a version for each overwrite). A pod whose pool reason is "gone" but whose report says it was removing itself reads "idle". While the bucket does not answer the files stay and are tried again; one last pass runs at SIGTERM, within 5 seconds. A `.json` file that is not a record is logged once and left; `.record-*.tmp` files (a write in progress) are ignored. Stores run apart from the broker's subjects, so a bucket that hangs does not slow what `serve` answers. A record not yet stored when the machine is destroyed is lost.
+
 ## Client mode (a job's pod)
 
 When `CISTORE_JOB_FILE` names a file that exists, `put` and `put-dir` run in client mode: no config or secrets file is read

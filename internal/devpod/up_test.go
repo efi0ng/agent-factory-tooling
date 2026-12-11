@@ -134,11 +134,14 @@ func TestUpConfirmsTheLeaseOnceAndPutsTheCallersKeyOnRootAndTheWorkUser(t *testi
 		renewedBefore += r.pool.renews
 		return 0, "", nil
 	}
-	up, err := devpod.Bring(context.Background(), r.deps(), r.cfg, devpod.UpRequest{Plan: "p1", Harness: "claude", Latest: true, PublicKey: callerKey, Secrets: []devpod.Secret{{File: guardedFile, Value: guardedText}}})
+	up, err := devpod.Bring(context.Background(), r.deps(), r.cfg, devpod.UpRequest{Plan: "p1", Harness: "claude", Latest: true, PublicKey: callerKey, Secrets: []devpod.Secret{{File: guardedFile, Value: guardedText}}, Origin: &pool.Origin{By: pool.OriginSession, Machine: "host-1", For: "VRL-1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	in := r.pool.requests[0]
+	if in.Origin == nil || *in.Origin != (pool.Origin{By: pool.OriginSession, Machine: "host-1", For: "VRL-1"}) {
+		t.Errorf("asked with origin %+v", in.Origin)
+	}
 	if in.Kind != pool.KindDev || !in.CPU || !in.RefuseIfFull || in.Plan != "p1" {
 		t.Errorf("the request is %+v", in)
 	}

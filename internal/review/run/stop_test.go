@@ -207,6 +207,9 @@ func TestAStopReleasesTheLeaseThoughTheKillCommandNeverReturns(t *testing.T) {
 			if res.Ran || r.pool.Releases() != 1 || r.pool.removed || !releasedFirst || res.Cost.PodUSD < 0.07 || (how == "pod cap" && !res.PodCap.Stopped) {
 				t.Fatalf("ran %v, releases %d, removed %v, released before publish %v, cost %+v, pod cap %+v", res.Ran, r.pool.Releases(), r.pool.removed, releasedFirst, res.Cost, res.PodCap)
 			}
+			if ran := r.pool.released.Ran; ran == nil || ran.Result != "not run" || ran.ModelUSD != 3 {
+				t.Fatalf("a stopped run released with %+v", ran)
+			}
 			if how == "pod cap" && res.Cost.PodUSD < 0.5 {
 				t.Fatalf("the result's pod cost %v is not the stop's", res.Cost.PodUSD)
 			}

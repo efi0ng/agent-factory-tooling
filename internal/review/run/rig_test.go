@@ -88,11 +88,12 @@ type fakePool struct {
 	full        bool // the "no pod" carries the pool's full mark
 	down        bool // the pool does not answer
 	releaseErr  error
-	noPodRounds int         // the first this many requests get "no pod"
-	deadlines   []bool      // whether each request came with a deadline
-	hang        bool        // Request waits for its context to end
-	onRequest   func(n int) // called with the request's number, before it is answered
-	removed     bool        // the last release asked for the pod's removal
+	noPodRounds int          // the first this many requests get "no pod"
+	deadlines   []bool       // whether each request came with a deadline
+	hang        bool         // Request waits for its context to end
+	onRequest   func(n int)  // called with the request's number, before it is answered
+	removed     bool         // the last release asked for the pod's removal
+	released    pool.LeaseIn // the last release
 }
 
 func (p *fakePool) Request(ctx context.Context, in pool.RequestIn) (pool.Reply, error) {
@@ -145,6 +146,7 @@ func (p *fakePool) Release(_ context.Context, in pool.LeaseIn) (pool.Reply, erro
 	defer p.mu.Unlock()
 	p.releases++
 	p.removed = in.Remove
+	p.released = in
 	if p.releaseErr != nil {
 		return pool.Reply{}, p.releaseErr
 	}

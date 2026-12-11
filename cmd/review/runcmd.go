@@ -53,6 +53,7 @@ type request struct {
 	prompt, triagePrompt                                      string // files
 	trial, session                                            bool
 	afterArgs                                                 []string
+	origin                                                    func() (*pool.Origin, error)
 }
 
 func (q *request) commonFlags(f *flag.FlagSet) {
@@ -63,6 +64,7 @@ func (q *request) commonFlags(f *flag.FlagSet) {
 	f.StringVar(&q.resultPath, "result", "", "where the result goes; a head whose result exists is not run again")
 	f.StringVar(&q.heartbeatPath, "heartbeat", "", "optional: a JSON file replaced once a minute and at each stage change")
 	f.BoolVar(&q.trial, "trial", false, "mark the record a trial: the rates leave it out")
+	q.origin = pool.OriginFlags(f)
 }
 
 func launch(q request, errs io.Writer) (int, error) {
@@ -71,6 +73,10 @@ func launch(q request, errs io.Writer) (int, error) {
 		load = config.LoadSession
 	}
 	cfg, err := load(q.configFile)
+	if err != nil {
+		return 0, usageError(err.Error())
+	}
+	asked, err := q.origin()
 	if err != nil {
 		return 0, usageError(err.Error())
 	}
@@ -124,7 +130,7 @@ func launch(q request, errs io.Writer) (int, error) {
 		Say:       func(line string) { fmt.Fprintln(errs, line) },
 	}
 	code := run.Run(ctx, deps, run.Job{Config: cfg, Plan: q.plan, Branch: q.branch, Head: q.head, Prompt: text["prompt"], TriagePrompt: text["triage prompt"],
-		ModelKey: modelKey, DeployKey: deployKey, ResultPath: q.resultPath, HeartbeatPath: q.heartbeatPath, Trial: q.trial,
+		ModelKey: modelKey, DeployKey: deployKey, ResultPath: q.resultPath, HeartbeatPath: q.heartbeatPath, Trial: q.trial, Origin: asked,
 		Session: q.session, AfterArgs: q.afterArgs, Secrets: secrets})
 	if code != run.ExitRan && code != run.ExitNotRun && code != run.ExitRefused {
 		return code, errors.New("the review did not finish")

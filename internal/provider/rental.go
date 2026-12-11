@@ -73,7 +73,8 @@ func (r *Rental) Rent(ctx context.Context, name string, s pool.Sort) (pool.Machi
 		return pool.Machine{}, errors.New("no allowed card is on offer at or under the price cap")
 	}
 	var last error
-	for _, o := range usable[:min(tries, len(usable))] {
+	next := usable[:min(tries, len(usable))]
+	for i, o := range next {
 		m, err := r.rentOne(ctx, name, o, pl)
 		if err == nil {
 			return m, nil
@@ -82,6 +83,9 @@ func (r *Rental) Rent(ctx context.Context, name string, s pool.Sort) (pool.Machi
 			return pool.Machine{}, ctx.Err()
 		}
 		last = err
+		if i < len(next)-1 { // the last try's error is the one Rent returns, which the pool keeps
+			pool.NoteTry(ctx, r.Name(), err)
+		}
 		r.Log.Warn("a pod did not come up; trying the next card", "provider", r.Name(), "card", o.Card, "err", err)
 	}
 	return pool.Machine{}, last

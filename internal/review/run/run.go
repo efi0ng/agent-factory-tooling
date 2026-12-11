@@ -75,8 +75,9 @@ type Job struct {
 	Prompt, TriagePrompt string // the files' text
 	ModelKey, DeployKey  string
 	ResultPath           string
-	HeartbeatPath        string // optional: a JSON file replaced once a minute and at each stage change
-	Trial                bool   // marks the record, so the rates leave it out
+	HeartbeatPath        string       // optional: a JSON file replaced once a minute and at each stage change
+	Trial                bool         // marks the record, so the rates leave it out
+	Origin               *pool.Origin // where the request came from, for the pod's record
 
 	// Session is `review session`: no writer, tests or triage; Prompt is the one pass's, and the project's after
 	// command runs once the pass ended within its caps and limits.
@@ -170,7 +171,7 @@ func Run(ctx context.Context, d Deps, j Job) int {
 	prog.enter(stageReleasing)
 	relCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
-	rel, err := d.Pool.Release(relCtx, pool.LeaseIn{V: pool.ProtocolVersion, Lease: reply.Lease, Remove: st.inactive})
+	rel, err := d.Pool.Release(relCtx, pool.LeaseIn{V: pool.ProtocolVersion, Lease: reply.Lease, Remove: st.inactive, Ran: ranOf(facts), Trial: j.Trial})
 	if err == nil && !rel.OK {
 		err = errors.New(rel.Error)
 	}
@@ -325,4 +326,15 @@ func write(j Job, res result.Result, say func(string), keys []string) int {
 		return ExitRan
 	}
 	return ExitNotRun
+}
+
+// ranOf is what the pool is told when the lease is released, for the pod's record: whether the work ran, the harness that
+// did it and the model and what it cost. A run that failed or was stopped says so the same way.
+func ranOf(f result.Facts) *pool.Ran {
+	r := result.Of(f)
+	out := &pool.Ran{Result: "not run", Harness: r.HarnessVersion, Model: f.Model, ModelUSD: r.Cost.ModelUSD}
+	if r.Ran {
+		out.Result = "ran"
+	}
+	return out
 }

@@ -27,11 +27,21 @@ func (p *Pool) List(in ListIn) ListReply {
 		if l := p.leases[pd.Lease]; l != nil {
 			v.Leased = &Leased{Plan: l.Plan, Branch: l.Branch, SinceS: seconds(now.Sub(l.Granted))}
 		}
+		for i := range pd.Uses {
+			v.Ended = append(v.Ended, endedOf(&pd.Uses[i], useCost(&pd.Uses[i])))
+		}
+		if l := p.leases[pd.LastLease]; l != nil { // ended, its idle time not settled yet
+			v.Ended = append(v.Ended, endedOf(l, p.costLocked(pd.LastLease, l).Total))
+		}
 		out.Pods = append(out.Pods, v)
 	}
 	out.FailedProviders = p.failedLocked()
 	sort.Slice(out.Pods, func(i, j int) bool { return out.Pods[i].Name < out.Pods[j].Name })
 	return out
+}
+
+func endedOf(l *lease, cost float64) EndedLease {
+	return EndedLease{Plan: l.Plan, Branch: l.Branch, Run: l.Run, Cost: cost, Trial: l.Trial, Ran: l.Ran}
 }
 
 func seconds(d time.Duration) int64 { return max(0, int64(d.Seconds())) }

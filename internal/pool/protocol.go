@@ -41,6 +41,34 @@ type RequestIn struct {
 	RefuseIfFull bool   `json:"refuse_if_full,omitempty"`
 	Kind         string `json:"kind,omitempty"` // "dev": a pod kept until released or the cap, never renewed
 	CPU          bool   `json:"cpu,omitempty"`  // a CPU pod, no card
+	// Origin says where the request came from, for the pod's record. Optional, so the protocol version stays: a request
+	// without it, or with another "by", reads "unknown".
+	Origin *Origin `json:"origin,omitempty"`
+}
+
+// The values of Origin.By; anything else, or nothing, is OriginUnknown.
+const (
+	OriginSession  = "session"
+	OriginDaemon   = "daemon"
+	OriginSchedule = "schedule"
+	OriginUnknown  = "unknown"
+)
+
+// Origin is who asked for a pod: a session, the daemon or a schedule; the machine it ran on; and what it was for (an
+// issue or a pull request).
+type Origin struct {
+	By      string `json:"by"`
+	Machine string `json:"machine,omitempty"`
+	For     string `json:"for,omitempty"`
+}
+
+// Ran is what a lease's holder tells the pool of the work it did on the pod, when it releases the lease: the result, the
+// harness and model that ran and what the model cost, in dollars. It goes in the pod's record.
+type Ran struct {
+	Result   string  `json:"result,omitempty"`
+	Harness  string  `json:"harness,omitempty"`
+	Model    string  `json:"model,omitempty"`
+	ModelUSD float64 `json:"model_usd,omitempty"`
 }
 
 // LeaseIn is `pods.renew`, `pods.mine` and `pods.release`: the lease id the grant returned is the only credential.
@@ -50,11 +78,16 @@ type RequestIn struct {
 //
 // Pod, on `pods.release` only and in place of Lease, names a dev pod to remove (a dev pod only; with removal). A pool
 // that predates it refuses the call for want of a lease.
+//
+// Ran and Trial, on `pods.release` only, are kept with the lease for the pod's record and listing (Trial marks a lease
+// that was a trial, whose cost is not counted as spend). Both are optional, so the protocol version stays.
 type LeaseIn struct {
 	V      int    `json:"v"`
 	Lease  string `json:"lease"`
 	Remove bool   `json:"remove,omitempty"`
 	Pod    string `json:"pod,omitempty"`
+	Ran    *Ran   `json:"ran,omitempty"`
+	Trial  bool   `json:"trial,omitempty"`
 }
 
 // ListIn is `pods.list`.
@@ -134,6 +167,8 @@ type PodView struct {
 	CostPerHour float64 `json:"cost_per_hour"`
 	Cost        float64 `json:"cost"`
 	Leased      *Leased `json:"leased,omitempty"`
+	// Ended is the leases the pod has already ended, oldest first, so spend counts a review as soon as it ends.
+	Ended []EndedLease `json:"ended,omitempty"`
 
 	// A dev pod only: its kind, and where to reach it.
 	Kind    string `json:"kind,omitempty"`
@@ -148,4 +183,14 @@ type Leased struct {
 	Plan   string `json:"plan"`
 	Branch string `json:"branch"`
 	SinceS int64  `json:"since_s"`
+}
+
+// EndedLease is a lease that has ended on a pod, with its whole cost (its own time and the idle time it left, so far).
+type EndedLease struct {
+	Plan   string  `json:"plan"`
+	Branch string  `json:"branch"`
+	Run    string  `json:"run"`
+	Cost   float64 `json:"cost"`
+	Trial  bool    `json:"trial,omitempty"`
+	Ran    *Ran    `json:"ran,omitempty"`
 }

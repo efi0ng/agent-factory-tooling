@@ -53,6 +53,8 @@ type Fake struct {
 	RentErr    error
 	MarkErr    error
 	LeaveOnErr bool // a failed Rent leaves the pod it made, as a rental whose removal failed does
+	// TriedFirst, when set, is a failed try inside Rent (another card) that the pool is told of before Rent goes on.
+	TriedFirst error
 
 	// NoDev makes the provider refuse to rent a dev or a CPU pod, as Vast.ai does. Sorts is the sort of each pod rented.
 	NoDev bool
@@ -91,6 +93,9 @@ func (f *Fake) Rent(ctx context.Context, name string, s pool.Sort) (pool.Machine
 		case <-ctx.Done():
 			return pool.Machine{}, ctx.Err()
 		}
+	}
+	if f.TriedFirst != nil {
+		pool.NoteTry(ctx, f.Name(), f.TriedFirst)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
