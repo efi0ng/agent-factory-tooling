@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"runtime/debug"
 	"strings"
@@ -34,6 +35,7 @@ const usage = `usage: cistore <command> [args] [--config FILE] [--secrets-file F
   serve                                   run the job broker service on the CI box (see README)
   token --kind KIND --job ID --out FILE [--ttl D]  ask serve for a job's token and Tailscale key, written to FILE (mode 0600)
   report FILE                             send the job's report (one JSON object, at most 8 KB; see README) through its session
+  needs-you [--open-file F] -- COMMAND...  run COMMAND (a pod's needs-you sync, as the work user) and forward its needs-you requests through the session; root only
   end                                     end the job's session (the pod script's last call); removes the job file
   --version
 --config: the file naming the four keys (default tools/cistore.toml under the current directory), see README.
@@ -65,11 +67,12 @@ type app struct {
 	out, errs    io.Writer
 	environ      []string // the process environment
 	home         string
-	waiter       Waiter                     // nil: the event wait when the config names a broker, else polling
-	join         joinFunc                   // client mode's tailnet join; joinTailnet when nil
-	startSession func(jobPath string) error // starts the job's session; a detached `cistore session` when nil
-	now          func() time.Time           // serve's clock; time.Now when nil
-	ready        func()                     // called once serve is subscribed
+	waiter       Waiter                         // nil: the event wait when the config names a broker, else polling
+	join         joinFunc                       // client mode's tailnet join; joinTailnet when nil
+	startSession func(jobPath string) error     // starts the job's session; a detached `cistore session` when nil
+	now          func() time.Time               // serve's clock; time.Now when nil
+	ready        func()                         // called once serve is subscribed
+	peerUID      func(net.Conn) (uint32, error) // who is on the other end of a session socket; socketPeerUID when nil
 }
 
 func main() {
@@ -89,7 +92,7 @@ func (a *app) run(args []string) int {
 	}
 	commands := map[string]func([]string) error{
 		"put": a.put, "put-dir": a.putDir, "get": a.get, "list": a.list, "sync": a.sync,
-		"presign": a.presign, "wait": a.wait, "serve": a.serve, "token": a.token, "end": a.end, "report": a.report, "session": a.session,
+		"presign": a.presign, "wait": a.wait, "serve": a.serve, "token": a.token, "end": a.end, "report": a.report, "session": a.session, "needs-you": a.needsYou,
 	}
 	command, ok := commands[args[0]]
 	if !ok {

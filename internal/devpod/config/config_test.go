@@ -50,18 +50,27 @@ func TestTheProjectFileIsHeldToItsRules(t *testing.T) {
 	if err := load(good + report); err != nil {
 		t.Fatal(err)
 	}
+	const needs = "\n[needs_you]\nfile = \"/etc/needs-you.toml\"\nevery_seconds = 60\ntimeout_seconds = 120\nkeep_hours = 12\n"
+	if err := load(good + report + needs); err != nil {
+		t.Fatal(err)
+	}
 	for want, text := range map[string]string{
-		"unknown key":            good + "\nextra = 1\n",
-		"report.kind is needed":  good + strings.Replace(report, `kind = "dev-pod"`, "", 1),
-		"report.kind is a kind":  good + strings.Replace(report, `"dev-pod"`, `"Dev.Pod"`, 1),
-		"report.cistore":         good + report + "cistore = \"bin/cistore\"\n",
-		"never root":             strings.Replace(good, `work_user = "agent"`, `work_user = "root"`, 1),
-		"absolute plain path":    strings.Replace(good, "/home/agent/work/main", "work/../main", 1),
-		"used twice":             good + "[[secret_files]]\nenv = \"TOKEN\"\nfile = \"/x/y\"\n",
-		"not a harness":          strings.Replace(good, "claude = ", "emacs = ", 1),
-		"idle_minutes is needed": strings.Replace(good, "idle_minutes = 30", "", 1),
-		"not a program name":     strings.Replace(good, `"sshd"`, `"a b"`, 1),
-		"is not in idle_ignore":  strings.Replace(good, "setup_seconds", "idle_ignore_children = [\"hc\"]\nsetup_seconds", 1),
+		"needs [report]":            good + needs,
+		"every_seconds is needed":   good + report + strings.Replace(needs, "every_seconds = 60", "every_seconds = 5", 1),
+		"timeout_seconds is needed": good + report + strings.Replace(needs, "timeout_seconds = 120", "timeout_seconds = 60", 1),
+		"keep_hours is needed":      good + report + strings.Replace(needs, "keep_hours = 12", "keep_hours = 0", 1),
+		"needs_you.file":            good + report + strings.Replace(needs, "/etc/needs-you.toml", "etc/x", 1),
+		"unknown key":               good + "\nextra = 1\n",
+		"report.kind is needed":     good + strings.Replace(report, `kind = "dev-pod"`, "", 1),
+		"report.kind is a kind":     good + strings.Replace(report, `"dev-pod"`, `"Dev.Pod"`, 1),
+		"report.cistore":            good + report + "cistore = \"bin/cistore\"\n",
+		"never root":                strings.Replace(good, `work_user = "agent"`, `work_user = "root"`, 1),
+		"absolute plain path":       strings.Replace(good, "/home/agent/work/main", "work/../main", 1),
+		"used twice":                good + "[[secret_files]]\nenv = \"TOKEN\"\nfile = \"/x/y\"\n",
+		"not a harness":             strings.Replace(good, "claude = ", "emacs = ", 1),
+		"idle_minutes is needed":    strings.Replace(good, "idle_minutes = 30", "", 1),
+		"not a program name":        strings.Replace(good, `"sshd"`, `"a b"`, 1),
+		"is not in idle_ignore":     strings.Replace(good, "setup_seconds", "idle_ignore_children = [\"hc\"]\nsetup_seconds", 1),
 	} {
 		if err := load(text); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want %q, got %v", want, err)

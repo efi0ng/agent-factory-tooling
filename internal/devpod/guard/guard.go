@@ -7,6 +7,8 @@ package guard
 import (
 	_ "embed"
 	"fmt"
+	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -61,13 +63,30 @@ type Settings struct {
 	IgnoreChildren []string
 	// Cistore is cistore's path on the pod, "" for a pod that does not report; Status is the project's status command.
 	Cistore, Status string
+	// NeedsYou, when set (it needs Cistore), runs the pod's `needs-you sync`.
+	NeedsYou *NeedsYou
+}
+
+// NeedsYou is what the guard needs to run the pod's `needs-you sync` and to keep a pod with an unanswered question.
+type NeedsYou struct {
+	Binary, File         string
+	Every, Timeout, Keep time.Duration
 }
 
 // InstallCommand starts the installed guard, detached.
 func (s Settings) InstallCommand() string {
-	env := fmt.Sprintf("IDLE_S=%d WORK_USER=%s REPOS=%s IGNORE=%s IGNORE_CHILDREN=%s CISTORE=%s STATUS=%s", int(s.Idle.Seconds()), podssh.Quote(s.WorkUser),
-		podssh.Quote(strings.Join(s.Repos, " ")), podssh.Quote(strings.Join(s.Ignore, " ")), podssh.Quote(strings.Join(s.IgnoreChildren, " ")),
-		podssh.Quote(s.Cistore), podssh.Quote(s.Status))
+	ignore, children := s.Ignore, s.IgnoreChildren
+	needs := ""
+	if n := s.NeedsYou; n != nil && s.Cistore != "" {
+		// Its own program, and what it runs to read the sessions and type, are no work, whatever the project's list says.
+		name := path.Base(n.Binary)
+		ignore, children = append(slices.Clone(ignore), name), append(slices.Clone(children), name)
+		needs = fmt.Sprintf(" NEEDS_CMD=%s NEEDS_EVERY=%d NEEDS_S=%d NEEDS_KEEP_S=%d", podssh.Quote(n.Binary+" sync --bus-stdio --config "+n.File),
+			int(n.Every.Seconds()), int(n.Timeout.Seconds()), int(n.Keep.Seconds()))
+	}
+	env := fmt.Sprintf("IDLE_S=%d WORK_USER=%s REPOS=%s IGNORE=%s IGNORE_CHILDREN=%s CISTORE=%s STATUS=%s%s", int(s.Idle.Seconds()), podssh.Quote(s.WorkUser),
+		podssh.Quote(strings.Join(s.Repos, " ")), podssh.Quote(strings.Join(ignore, " ")), podssh.Quote(strings.Join(children, " ")),
+		podssh.Quote(s.Cistore), podssh.Quote(s.Status), needs)
 	return fmt.Sprintf("(env %s setsid nohup sh %s >%s 2>&1 </dev/null &)", env, GuardPath, LogPath)
 }
 

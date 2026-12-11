@@ -35,7 +35,8 @@ type Config struct {
 	Commands           Commands     `toml:"commands"`
 	SecretFiles        []SecretFile `toml:"secret_files"`
 	Pool               Pool         `toml:"pool"`
-	Report             *Report      `toml:"report"` // absent: the pod does not report
+	Report             *Report      `toml:"report"`    // absent: the pod does not report
+	NeedsYou           *NeedsYou    `toml:"needs_you"` // absent: the pod sends no questions to the owner (it needs [report]: the session that holds the login)
 }
 
 // Commands run on the pod as the work user, with bash. A command's own failure is a nonzero exit.
@@ -67,6 +68,30 @@ type Report struct {
 	Cistore               string `toml:"cistore"`                 // cistore on the pod; DefaultCistore when empty
 	Status                string `toml:"status"`                  // optional: a command that prints one JSON line, run as the work user
 }
+
+// NeedsYou is how a pod's guard keeps the owner's list of what waits on them: it runs `needs-you sync` as the work user, its
+// broker calls going through cistore's session (root's), and keeps a pod with an unanswered question past idle_minutes.
+type NeedsYou struct {
+	Binary         string `toml:"binary"`          // needs-you on the pod; DefaultNeedsYou when empty
+	File           string `toml:"file"`            // the pod's needs-you file: source = "pod.<id>" and a state_dir the work user may write; no [broker] is read
+	EverySeconds   int    `toml:"every_seconds"`   // how often `sync` runs
+	TimeoutSeconds int    `toml:"timeout_seconds"` // a run is stopped after this; it must leave sync's wait of up to 60 s to type an answer
+	KeepHours      int    `toml:"keep_hours"`      // a pod with an unanswered question is kept this long idle (the pool's own limit is the hard one)
+}
+
+// DefaultNeedsYou is where the project's image holds needs-you.
+const DefaultNeedsYou = "/usr/local/bin/needs-you"
+
+// BinaryPath is needs-you on the pod.
+func (n NeedsYou) BinaryPath() string {
+	if n.Binary == "" {
+		return DefaultNeedsYou
+	}
+	return n.Binary
+}
+
+// minNeedsTimeout leaves the typing's wait of 60 s room to finish, and the calls before and after it.
+const minNeedsTimeout = 90
 
 // DefaultCistore is where the project's image holds cistore.
 const DefaultCistore = "/usr/local/bin/cistore"
@@ -148,7 +173,34 @@ func (c Config) Validate() error {
 			return err
 		}
 	}
+	if c.NeedsYou != nil {
+		if err := c.validateNeedsYou(); err != nil {
+			return err
+		}
+	}
 	return c.validateSecretFiles()
+}
+
+func (c Config) validateNeedsYou() error {
+	n := c.NeedsYou
+	if c.Report == nil {
+		return errors.New("[needs_you] needs [report]: the broker is reached through cistore's session")
+	}
+	for name, v := range map[string]string{"needs_you.file": n.File, "needs_you.binary": n.Binary} {
+		if (v != "" || name == "needs_you.file") && (!pathRe.MatchString(v) || strings.Contains(v, "..")) {
+			return fmt.Errorf("%s: %q is not an absolute plain path on the pod", name, v)
+		}
+	}
+	if n.EverySeconds < 30 {
+		return errors.New("needs_you.every_seconds is needed and must be at least 30")
+	}
+	if n.TimeoutSeconds < minNeedsTimeout {
+		return fmt.Errorf("needs_you.timeout_seconds is needed and must be at least %d: `sync` may wait 60 s to type an answer", minNeedsTimeout)
+	}
+	if n.KeepHours <= 0 || time.Duration(n.KeepHours)*time.Hour < c.Idle() {
+		return errors.New("needs_you.keep_hours is needed and must not be shorter than idle_minutes")
+	}
+	return nil
 }
 
 func (r Report) validate() error {

@@ -1,0 +1,231 @@
+package needsyou_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
+)
+
+// Claim 1: a list belongs to the source named by the subject it was sent on, never by what its body says; two of the
+// owner's computers on one login keep separate lists and each collects only its own answers.
+func TestTwoComputersOnOneLoginKeepTheirOwnListsAndAnswers(t *testing.T) {
+	r := newRig(t)
+	laptop, desktop := r.computer("laptop"), r.computer("desktop")
+	if _, err := laptop.Put(ctx(t), []needsyou.Question{question("s1", "Keep the rules?", "why"), question("s1", "Second?", "")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := desktop.Put(ctx(t), []needsyou.Question{question("s9", "Desktop only?", "")}); err != nil {
+		t.Fatal(err)
+	}
+	// A body that names another source is not believed: the list lands under the subject's source.
+	forged := `{"v":1,"source":"pod.run-1","name":"desktop","questions":[{"session":"s2","title":"Forged","group":"now","kind":"question"}]}`
+	msg, err := r.owner.Request(needsyou.Subject("pc", "laptop", needsyou.OpPut), []byte(forged), 5*time.Second)
+	if err != nil || !strings.Contains(string(msg.Data), `"ok":true`) {
+		t.Fatalf("put: %s %v", msg.Data, err)
+	}
+	sources, err := r.ownerClient().List(ctx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sources) != 2 || titles(find(t, sources, "pc.laptop")) != "Forged" || titles(find(t, sources, "pc.desktop")) != "Desktop only?" {
+		t.Fatalf("lists: %+v", sources)
+	}
+	if _, err := r.answerTo("pc.desktop", "Desktop only?", "yes"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := laptop.Collect(ctx(t)); err != nil || len(got) != 0 {
+		t.Errorf("the laptop collected the desktop's answer: %+v %v", got, err)
+	}
+	if got, err := desktop.Collect(ctx(t)); err != nil || len(got) != 1 || got[0].Text != "yes" || got[0].Title != "Desktop only?" {
+		t.Errorf("the desktop's answers: %+v %v", got, err)
+	}
+}
+
+// Claim 2: one answer, sent twice or confirmed twice, is one delivery; a second, different answer to a question whose
+// answer waits is refused, not queued behind it.
+func TestAnAnswerSentOrConfirmedTwiceIsOneDelivery(t *testing.T) {
+	r := newRig(t)
+	pc := r.computer("laptop")
+	if _, err := pc.Put(ctx(t), []needsyou.Question{question("s1", "Keep the rules?", "why")}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := r.answerTo("pc.laptop", "Keep the rules?", "1")
+	if err != nil || first.Duplicate {
+		t.Fatalf("first answer: %+v %v", first, err)
+	}
+	again, err := r.answerTo("pc.laptop", "Keep the rules?", "1")
+	if err != nil || !again.Duplicate || again.Answer.ID != first.Answer.ID {
+		t.Fatalf("the same answer again: %+v %v", again, err)
+	}
+	if _, err := r.answerTo("pc.laptop", "Keep the rules?", "2"); err == nil || !strings.Contains(err.Error(), "waiting to be delivered") {
+		t.Errorf("a different answer while one waits: %v", err)
+	}
+	got, err := pc.Collect(ctx(t))
+	if err != nil || len(got) != 1 {
+		t.Fatalf("collected: %+v %v", got, err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := pc.Confirm(ctx(t), got[0].ID, true, ""); err != nil {
+			t.Fatalf("confirm %d: %v", i, err)
+		}
+	}
+	if left, err := pc.Collect(ctx(t)); err != nil || len(left) != 0 {
+		t.Errorf("after delivery: %+v %v", left, err)
+	}
+}
+
+// Claim 3: an answer to a question that has cleared or changed is refused, and one waiting for a question that then
+// clears or changes is dropped, so it is never taken for the next one's.
+func TestAnAnswerToAClearedOrChangedQuestionIsRefused(t *testing.T) {
+	r := newRig(t)
+	pc := r.computer("laptop")
+	old := question("s1", "Keep the rules?", "why")
+	if _, err := pc.Put(ctx(t), []needsyou.Question{old, question("s1", "Other?", "")}); err != nil {
+		t.Fatal(err)
+	}
+	sources, _ := r.ownerClient().List(ctx(t))
+	stale := find(t, sources, "pc.laptop").Questions[0]
+	if _, err := r.answerTo("pc.laptop", "Other?", "yes"); err != nil {
+		t.Fatal(err)
+	}
+
+	changed := question("s1", "Keep the rules?", "a different why")
+	if _, err := pc.Put(ctx(t), []needsyou.Question{changed}); err != nil { // "Other?" cleared, the first one changed
+		t.Fatal(err)
+	}
+	answer := needsyou.AnswerIn{Source: "pc.laptop", Session: "s1", Title: "Keep the rules?", Rev: stale.Rev, Text: "1"}
+	if _, err := r.ownerClient().Answer(ctx(t), answer); err == nil || !strings.Contains(err.Error(), "changed") {
+		t.Errorf("an answer to the question as it was: %v", err)
+	}
+	answer.Title, answer.Rev = "Other?", ""
+	if _, err := r.ownerClient().Answer(ctx(t), answer); err == nil || !strings.Contains(err.Error(), "no longer open") {
+		t.Errorf("an answer to a cleared question: %v", err)
+	}
+	if got, err := pc.Collect(ctx(t)); err != nil || len(got) != 0 {
+		t.Errorf("an answer for a cleared question was kept: %+v %v", got, err)
+	}
+	if _, err := r.answerTo("pc.laptop", "Keep the rules?", "1"); err != nil { // waits ...
+		t.Fatal(err)
+	}
+	changed.Why = "changed again"
+	pc.Put(ctx(t), []needsyou.Question{changed}) // ... and the question changes under it
+	if got, _ := pc.Collect(ctx(t)); len(got) != 0 {
+		t.Errorf("an answer was kept for a changed question: %+v", got)
+	}
+}
+
+// Claim 4: a silent source's questions stay listed (marked out of reach), a pod's list goes after its hours, and a list,
+// an answer and its delivery go round across a restart of the service.
+func TestASilentOrRestartedSourceStaysListedAndAnAnswerSurvivesARestart(t *testing.T) {
+	r := newRig(t)
+	pc := r.computer("laptop")
+	if _, err := pc.Put(ctx(t), []needsyou.Question{question("s1", "Keep the rules?", "why")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.answerTo("pc.laptop", "Keep the rules?", "1"); err != nil {
+		t.Fatal(err)
+	}
+	r.restart()
+	r.clock.Advance(10 * time.Minute)
+	sources, err := r.ownerClient().List(ctx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	laptop := find(t, sources, "pc.laptop")
+	if !laptop.OutOfReach || titles(laptop) != "Keep the rules?" || laptop.Questions[0].Answer == nil {
+		t.Fatalf("after a restart and ten silent minutes: %+v", laptop)
+	}
+	got, err := pc.Collect(ctx(t))
+	if err != nil || len(got) != 1 || got[0].Text != "1" {
+		t.Fatalf("collect after the restart: %+v %v", got, err)
+	}
+	if err := pc.Confirm(ctx(t), got[0].ID, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	sources, _ = r.ownerClient().List(ctx(t))
+	if l := find(t, sources, "pc.laptop"); l.OutOfReach || l.Questions[0].Answer != nil {
+		t.Errorf("after delivery: %+v", l)
+	}
+	r.clock.Advance(40 * time.Hour) // a computer's list stays until it sends another
+	sources, _ = r.ownerClient().List(ctx(t))
+	if l := find(t, sources, "pc.laptop"); titles(l) != "Keep the rules?" || !l.OutOfReach {
+		t.Errorf("a computer's list after 40 hours: %+v", l)
+	}
+}
+
+// Claim 4 (pods) and the answer's life: a pod's list goes 12 hours after it was last heard from; an answer that was
+// never collected is given up after 12 hours and its text kept 12 more; one the source could not deliver keeps its
+// text 12 hours, shown as failed.
+func TestAPodListGoesAfter12HoursAndAnUndeliveredAnswerKeepsItsTextFor12(t *testing.T) {
+	r := newRig(t)
+	if reply := r.svc.Put(ctx(t), "pod.run-1", needsyou.PutIn{V: 1, Questions: []needsyou.Question{question("s1", "Keep the rules?", "why")}}); !reply.OK {
+		t.Fatal(reply.Error)
+	}
+	if _, err := r.computer("laptop").Put(ctx(t), []needsyou.Question{question("s1", "Keep the rules?", "why")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.answerTo("pc.laptop", "Keep the rules?", "1"); err != nil {
+		t.Fatal(err)
+	}
+	pc := r.computer("laptop")
+	got, _ := pc.Collect(ctx(t))
+	if err := pc.Confirm(ctx(t), got[0].ID, false, "the session is closed"); err != nil {
+		t.Fatal(err)
+	}
+	listed := func() needsyou.SourceView {
+		sources, err := r.ownerClient().List(ctx(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return find(t, sources, "pc.laptop")
+	}
+	if a := listed().Questions[0].Answer; a == nil || a.State != needsyou.StateFailed || a.Text != "1" || a.Reason != "the session is closed" {
+		t.Fatalf("a failed answer: %+v", a)
+	}
+	if again, _ := pc.Collect(ctx(t)); len(again) != 0 {
+		t.Errorf("a failed answer was collected again: %+v", again)
+	}
+	r.clock.Advance(11 * time.Hour)
+	sources, _ := r.ownerClient().List(ctx(t))
+	find(t, sources, "pod.run-1")
+	r.clock.Advance(2 * time.Hour)
+	sources, _ = r.ownerClient().List(ctx(t))
+	for _, s := range sources {
+		if s.Source == "pod.run-1" {
+			t.Errorf("a pod's list is still there 13 hours on: %+v", s)
+		}
+	}
+	if a := listed().Questions[0].Answer; a != nil {
+		t.Errorf("a failed answer is kept past 12 hours: %+v", a)
+	}
+}
+
+// A too long context is cut and the question is kept; a question that cannot be listed (no group) refuses the whole
+// list and leaves the last one in place.
+func TestATooLongContextIsCutAndTheQuestionKept(t *testing.T) {
+	r := newRig(t)
+	pc := r.computer("laptop")
+	long := question("s1", strings.Repeat("T", 500), strings.Repeat("why ", 500))
+	long.Options[0].Detail = strings.Repeat("d", 5000)
+	reply, err := pc.Put(ctx(t), []needsyou.Question{long})
+	if err != nil || reply.Cut != 1 {
+		t.Fatalf("put: %+v %v", reply, err)
+	}
+	sources, _ := r.ownerClient().List(ctx(t))
+	q := find(t, sources, "pc.laptop").Questions
+	if len(q) != 1 || len([]rune(q[0].Why)) != 50 || !strings.HasSuffix(q[0].Why, "...") || len([]rune(q[0].Options[0].Detail)) != 50 ||
+		len([]rune(q[0].Title)) != 200 || q[0].Options[1].Label != "Keep them" {
+		t.Fatalf("the cut question: %+v", q)
+	}
+	bad := question("s1", "No group", "")
+	bad.Group = ""
+	if _, err := pc.Put(ctx(t), []needsyou.Question{question("s1", "Replacement", ""), bad}); err == nil {
+		t.Error("a question with no group was accepted")
+	}
+	sources, _ = r.ownerClient().List(ctx(t))
+	if got := titles(find(t, sources, "pc.laptop")); got != strings.Repeat("T", 197)+"..." {
+		t.Errorf("the refused list replaced the last one: %q", got)
+	}
+}

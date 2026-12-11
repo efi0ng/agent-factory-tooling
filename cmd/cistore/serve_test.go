@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -118,6 +119,8 @@ type env struct {
 	dir     string
 	driver  *nats.Conn
 	stop    func() // ends the running serve
+	// peerUID, when set, is who a started session takes the caller of its socket to be (a test is not root).
+	peerUID func(net.Conn) (uint32, error)
 }
 
 func newEnv(t *testing.T) *env {

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+
+	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
 )
 
 // Client mode (Decision 19). The first put or put-dir of a job starts one session process; it joins the tailnet,
@@ -35,15 +37,18 @@ type joinFunc func(ctx context.Context, authKey, hostname, stateDir string) (net
 
 // sessionRequest and sessionReply are one JSON line each way on the socket.
 type sessionRequest struct {
-	Op     string          `json:"op"` // put | report | end
-	Key    string          `json:"key,omitempty"`
-	File   string          `json:"file,omitempty"`
-	Report json.RawMessage `json:"report,omitempty"`
+	Op      string          `json:"op"` // put | report | needsyou | end
+	Key     string          `json:"key,omitempty"`
+	File    string          `json:"file,omitempty"`
+	Report  json.RawMessage `json:"report,omitempty"`
+	NeedsOp string          `json:"needs_op,omitempty"` // needsyou: put | collect | confirm
+	Body    json.RawMessage `json:"body,omitempty"`     // needsyou: the request's body
 }
 
 type sessionReply struct {
-	OK    bool   `json:"ok"`
-	Error string `json:"error,omitempty"`
+	OK    bool            `json:"ok"`
+	Error string          `json:"error,omitempty"`
+	Data  json.RawMessage `json:"data,omitempty"` // needsyou: the service's reply
 }
 
 type natsDialer struct {
@@ -64,16 +69,18 @@ type session struct {
 	// reportOnly: a pod's own reporter. Its one-use Tailscale key is spent by the first join, so a session that ends
 	// because the broker was down could never start again; it keeps retrying the connection instead.
 	reportOnly bool
-	dir        string
-	jobPath    string
-	join       joinFunc
-	http       *http.Client
-	ready      chan struct{} // closed when the start has finished, well or not
-	startErr   error
-	nc         *nats.Conn
-	net        network
-	end        chan struct{}
-	endOnce    sync.Once
+	// peerUID is the user id of the process on the other end of a socket connection; the needs-you request is root's alone.
+	peerUID  func(net.Conn) (uint32, error)
+	dir      string
+	jobPath  string
+	join     joinFunc
+	http     *http.Client
+	ready    chan struct{} // closed when the start has finished, well or not
+	startErr error
+	nc       *nats.Conn
+	net      network
+	end      chan struct{}
+	endOnce  sync.Once
 }
 
 // runSession is the `session` command: the process the first call starts.
@@ -90,8 +97,12 @@ func (a *app) runSession(ctx context.Context, jobPath string) error {
 	if join == nil {
 		join = joinTailnet
 	}
+	peerUID := a.peerUID
+	if peerUID == nil {
+		peerUID = socketPeerUID
+	}
 	s := &session{job: job, jf: jf, exp: exp, dir: sessionDir(jobPath), jobPath: jobPath, join: join,
-		reportOnly: reportOnly, http: &http.Client{}, ready: make(chan struct{}), end: make(chan struct{})}
+		reportOnly: reportOnly, peerUID: peerUID, http: &http.Client{}, ready: make(chan struct{}), end: make(chan struct{})}
 	return s.serve(ctx)
 }
 
@@ -231,11 +242,48 @@ func (s *session) handle(ctx context.Context, conn net.Conn) {
 			rep.OK = true
 		}
 		cancel()
+	case "needsyou":
+		s.needsYou(ctx, conn, req, &rep)
+		if s.startErr != nil {
+			defer s.endSoon()
+		}
 	default:
 		rep.Error = "unknown request"
 	}
 	data, _ := json.Marshal(rep)
 	conn.Write(append(data, '\n'))
+}
+
+// needsYouLimit is how long one needs-you call may take: the caller's `sync` allows 15 s for each and goes on without it.
+const needsYouLimit = 20 * time.Second
+
+// needsYou sends one needs-you request to the service under this job's own subject, whatever the caller names: the
+// request is root's alone (the guard's relay), and only the three operations of a source go through, never a report, an
+// upload or the owner's list and answers. The service's reply goes back as it is.
+func (s *session) needsYou(ctx context.Context, conn net.Conn, req sessionRequest, rep *sessionReply) {
+	if uid, err := s.peerUID(conn); err != nil || uid != 0 {
+		rep.Error = "the needs-you request is for root only"
+		return
+	}
+	switch req.NeedsOp {
+	case needsyou.OpPut, needsyou.OpCollect, needsyou.OpConfirm:
+	default:
+		rep.Error = "unknown needs-you operation"
+		return
+	}
+	<-s.ready
+	if s.startErr != nil {
+		rep.Error = s.startErr.Error()
+		return
+	}
+	callCtx, cancel := context.WithTimeout(ctx, needsYouLimit)
+	defer cancel()
+	msg, err := s.nc.RequestWithContext(callCtx, needsyou.Subject(needsyou.KindPod, s.job, req.NeedsOp), req.Body)
+	if err != nil {
+		rep.Error = "the needs-you service did not answer in time"
+		return
+	}
+	rep.OK, rep.Data = true, msg.Data
 }
 
 // brokerCall asks the broker one question on this job's subject and returns its reply.

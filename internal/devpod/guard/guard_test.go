@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -242,7 +243,8 @@ func drive(t *testing.T, repo string, steps string, extra ...string) string {
 	t.Helper()
 	dir := t.TempDir()
 	for name, text := range map[string]string{"guard.sh": guard.GuardScript(), "look.sh": guard.LookScript(), "report.sh": guard.ReportScript(),
-		"cistore": "#!/bin/sh\nmkdir -p \"$SENT\" && cp \"$2\" \"$SENT/last.json\" && echo \"$CISTORE_JOB_FILE\" >>\"$SENT/jobs\"\n"} {
+		// `cistore needs-you --open-file F -- ...` runs the test's own stub (NEEDS_STUB), with those arguments.
+		"cistore": "#!/bin/sh\nif [ \"$1\" = needs-you ]; then echo ran >>\"$SENT.needs\"; exec sh \"$NEEDS_STUB\" \"$@\"; fi\nmkdir -p \"$SENT\" && cp \"$2\" \"$SENT/last.json\" && echo \"$CISTORE_JOB_FILE\" >>\"$SENT/jobs\"\n"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -252,7 +254,7 @@ func drive(t *testing.T, repo string, steps string, extra ...string) string {
 now() { echo "$T"; }
 as_work() { "$@"; }
 proc() { mkdir -p "$PROC_DIR/$1"; printf 'Name:\t%s\nState:\t%s\nUid:\t%s\t%s\t%s\t%s\n' "$2" "$3" "$4" "$4" "$4" "$4" >"$PROC_DIR/$1/status"; }
-settle() { n=0; while [ -f "$RDIR/busy" ] && [ "$n" -lt 100 ] && [ -z "$NOSETTLE" ]; do sleep 0.1; n=$((n+1)); done; }
+settle() { n=0; while { [ -f "$RDIR/busy" ] || [ -f "$RDIR/needs.busy" ]; } && [ "$n" -lt 100 ] && [ -z "$NOSETTLE" ]; do sleep 0.1; n=$((n+1)); done; }
 step() {
   T=$1; rm -f "$SENT/last.json"; guard_step; settle
   if [ -f "$MARKER" ]; then echo "$T kept"; else echo "$T cleared"; fi
@@ -614,4 +616,84 @@ func TestTheReportIsValidJSONOfAtMost8KBWhateverTheBytesAndNothingWithoutJq(t *t
 	if out, rc = buildReport(t, nil, "", "PATH=/nonexistent"); rc == 0 || out != "" {
 		t.Fatalf("with no jq: exit %d, %q", rc, out)
 	}
+}
+
+// needsYou is the settings of a guard that runs the pod's `needs-you sync`: the fake cistore's relay runs stub, a shell
+// script given the relay's arguments ($3 is the open-file); the removal is after 300 s idle, 3600 s with a question open.
+func needsYou(t *testing.T, stub string) []string {
+	t.Helper()
+	return append(reporting(t, ""), "NEEDS_CMD=needs-you sync", "NEEDS_STUB=@dir@/stub-needs.sh", "NEEDS_EVERY=60", "NEEDS_S=1", "NEEDS_KEEP_S=3600",
+		"IDLE_S=300", "KILL_S=1", "IGNORE=bash sshd needs-you", "IGNORE_CHILDREN=needs-you", "STUB_TEXT="+stub)
+}
+
+// Claims 1 to 3: the pod's needs-you leg runs beside the guard and never holds it up. A pod with a question open is kept
+// past idle_minutes and, once the question is answered (a good run that sees none), the idle clock starts again; a run that
+// fails or hangs keeps no pod (after three runs without a good one, the idle rule alone); a hung run is killed with what it
+// started, and the guard goes on reporting and removing on time; the needs-you program and what it runs are no work.
+func TestAPodWithAQuestionOpenIsKeptAndAFailingOrHungSyncKeepsNoPodAndNeverHoldsTheGuard(t *testing.T) {
+	work := clone(t)
+	// The stub: copies the count the test sets into the open-file, as the relay does after a put the service took.
+	prepare := `printf '%s\n' "$STUB_TEXT" >"$DIR/stub-needs.sh"; `
+	count := `[ ! -f "$DIR/count" ] || cp "$DIR/count" "$3"`
+	run := func(t *testing.T, stub, steps string, extra ...string) string {
+		t.Helper()
+		return drive(t, work, prepare+steps, append(needsYou(t, stub), extra...)...)
+	}
+	loop := func(from, to int) string { // a step each minute
+		return `i=` + strconv.Itoa(from) + `; while [ $i -le ` + strconv.Itoa(to) + ` ]; do step $i; i=$((i+60)); done; `
+	}
+	t.Run("a question open keeps the pod past the idle time; answered, the clock starts again", func(t *testing.T) {
+		out := run(t, count, `echo 1 >"$DIR/count"; `+loop(0, 720)+`echo 0 >"$DIR/count"; `+loop(780, 1140), "NEEDS_KEEP_S=900")
+		// the run at 780 writes the empty list's count and the step at 840 sees it: idle 300 s from there
+		if !strings.Contains(out, "\n720 kept") || !strings.Contains(out, "\n1080 kept") || !strings.Contains(out, "\n1140 cleared") ||
+			strings.Index(out, "cleared") != strings.Index(out, "1140 cleared")+5 {
+			t.Fatalf("a question open did not keep the pod, or its answer did not restart the clock:\n%s", out)
+		}
+	})
+	t.Run("a sync that fails keeps no pod, with a question or not", func(t *testing.T) {
+		out := run(t, count+"; exit 1", `echo 1 >"$DIR/count"; `+loop(0, 300))
+		if !strings.Contains(out, "\n300 cleared") {
+			t.Fatalf("a failing sync kept the pod:\n%s", out)
+		}
+	})
+	t.Run("a good run that went stale: the idle rule applies after three runs without one", func(t *testing.T) {
+		out := run(t, `if [ -f "$DIR/broken" ]; then exit 1; fi; `+count, `echo 1 >"$DIR/count"; step 0; step 60; : >"$DIR/broken"; `+loop(120, 360))
+		if !strings.Contains(out, "\n300 cleared") && !strings.Contains(out, "\n360 cleared") {
+			t.Fatalf("a sync that stopped working kept the pod:\n%s", out)
+		}
+		if strings.Contains(out, "\n180 cleared") || strings.Contains(out, "\n240 cleared") {
+			t.Fatalf("the pod went before the idle time:\n%s", out)
+		}
+	})
+	t.Run("a hung sync is killed with its children and holds up no report or removal", func(t *testing.T) {
+		hang := `echo start >>"$DIR/starts"; sleep 300 & echo $! >>"$DIR/children"; sleep 300`
+		out := run(t, hang, `step 0; step 60; step 300; sleep 3; `+`for pid in $(cat "$DIR/children"); do if [ -r /proc/$pid/status ] && ! grep -q '^State:[[:space:]]*Z' /proc/$pid/status; then echo "alive $pid"; fi; done; echo checked`,
+			"NOSETTLE=1", "NEEDS_S=1")
+		if !strings.Contains(out, "300 cleared") || strings.Contains(out, "alive") || !strings.HasSuffix(out, "checked") || len(reportsIn(t, out)) < 2 {
+			t.Fatalf("%s", out)
+		}
+		// a run that is still hung (8 s to its end) delays no step
+		began := time.Now()
+		out = run(t, hang, `step 0; step 60; step 300`, "NOSETTLE=1", "NEEDS_S=8")
+		if took := time.Since(began); !strings.Contains(out, "300 cleared") || took > 6*time.Second {
+			t.Fatalf("the steps took %s:\n%s", took, out)
+		}
+	})
+	t.Run("the needs-you program and what it runs are no work", func(t *testing.T) {
+		out := run(t, count, `proc 7 needs-you S 1000; proc 8 hc S 1000; step 0; stat 7 needs-you 0 0; step 300`, "IGNORE=bash sshd needs-you hc", "IGNORE_CHILDREN=needs-you hc")
+		if !strings.Contains(out, "300 cleared") {
+			t.Fatalf("%s", out)
+		}
+		s := guard.Settings{Idle: 30 * time.Minute, WorkUser: "agent", Repos: []string{"/r"}, Ignore: []string{"bash"}, Cistore: "/usr/local/bin/cistore",
+			NeedsYou: &guard.NeedsYou{Binary: "/usr/local/bin/needs-you", File: "/etc/ny.toml", Every: time.Minute, Timeout: 2 * time.Minute, Keep: 12 * time.Hour}}
+		if !strings.Contains(guard.GuardScript(), "WORK_EXEC='exec setpriv --reuid=") {
+			t.Error("the sync does not run as the work user")
+		}
+		cmd := s.InstallCommand()
+		for _, want := range []string{"IGNORE='bash needs-you'", "IGNORE_CHILDREN='needs-you'", "NEEDS_CMD='/usr/local/bin/needs-you sync --bus-stdio --config /etc/ny.toml'", "NEEDS_KEEP_S=43200", "NEEDS_S=120"} {
+			if !strings.Contains(cmd, want) {
+				t.Errorf("the guard's command lacks %s:\n%s", want, cmd)
+			}
+		}
+	})
 }

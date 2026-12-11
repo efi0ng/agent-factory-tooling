@@ -155,6 +155,15 @@ some seconds). A session of a report-only job also keeps retrying when its first
 spent by the first join, so a session that ended then could not start again. A session ends on `cistore end` or at its
 token's expiry, never for being idle.
 
+`cistore needs-you [--open-file F] -- COMMAND...` is for a dev pod's guard, run as root. It starts COMMAND, which is the work
+user's `needs-you sync --bus-stdio` (the `dev-pod` guard runs it as that user), and answers the requests the command writes on
+its output, one JSON line each (`{"subject","data"}`), through the job's session; each reply is a line on the command's input.
+The session takes a `needsyou` request on its socket only from a caller the kernel says is root (`SO_PEERCRED`; on a system
+that cannot say, it refuses), only as put, collect or confirm, and always under its own job: `needsyou.pod.<job>.<op>`. So the
+work user, which has no job token and cannot open the session's folder, never has the broker. With `--open-file` the number
+of questions in the last list the service took is kept in F. Exit 1 when the command fails or the service answered none of
+its requests (`sync` itself exits 0 with the service out of reach).
+
 Time limits: an upload and any other single call 120 s, a download 15 minutes.
 
 Exit 0: done. Exit 1: the operation failed (refused request, hash mismatch, timeout). Exit 2: usage, config or a key

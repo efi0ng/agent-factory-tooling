@@ -124,7 +124,7 @@ func (e *env) reporter(job string, tailnet *countNet) (a *app, starts *atomic.In
 	a = &app{out: &syncBuffer{}, errs: &syncBuffer{}, home: dir, environ: []string{jobFileEnv + "=" + jobPath}, join: join,
 		startSession: func(p string) error {
 			starts.Add(1)
-			go (&app{join: join}).runSession(ctx, p)
+			go (&app{join: join, peerUID: e.peerUID}).runSession(ctx, p)
 			return nil
 		}}
 	file = filepath.Join(dir, "r.json")
@@ -317,7 +317,7 @@ func TestReportCommandSendsTheFileThroughTheSession(t *testing.T) {
 	a := &app{out: &syncBuffer{}, errs: &syncBuffer{}, home: dir, environ: []string{jobFileEnv + "=" + jobPath}, join: join,
 		startSession: func(p string) error {
 			starts++
-			go (&app{join: join}).runSession(ctx, p)
+			go (&app{join: join, peerUID: e.peerUID}).runSession(ctx, p)
 			return nil
 		}}
 	for name, content := range map[string]string{"big.json": `{"v":1,"kind":"dev","body":"` + strings.Repeat("x", reportMax) + `"}`, "text.json": "idle"} {

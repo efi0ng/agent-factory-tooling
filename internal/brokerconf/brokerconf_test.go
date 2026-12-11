@@ -13,6 +13,7 @@ import (
 
 	"github.com/efi0ng/agent-factory-tooling/internal/brokerconf"
 	"github.com/efi0ng/agent-factory-tooling/internal/jobs"
+	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
 	"github.com/efi0ng/agent-factory-tooling/internal/pool"
 	"github.com/efi0ng/agent-factory-tooling/internal/pool/pooltest"
 	"github.com/nats-io/nats.go"
@@ -245,5 +246,79 @@ func TestJobLoginsHoldOnlyTheirRights(t *testing.T) {
 	callerJS, _ := jetstream.New(caller)
 	if _, err := callerJS.KeyValue(denied(), jobs.Bucket); err == nil {
 		t.Error("the job caller reached the job bucket")
+	}
+}
+
+// Claim 5: the needs-you service runs on its own login and reaches its own bucket only, and no other login reaches that
+// bucket; the owner's login calls the service's owner subjects and a computer's own, never a pod's; the agents', the
+// monitor's and the job callers' logins get no needsyou. subject at all. (The three tests above, unchanged, show every
+// existing login keeps its rights.)
+func TestNeedsYouLoginsHoldOnlyTheirRights(t *testing.T) {
+	dir := t.TempDir()
+	if err := brokerconf.Write(dir, pool.Broker{Listen: "127.0.0.1:-1", StoreDir: filepath.Join(dir, "js")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	srv := pooltest.Server(t, filepath.Join(dir, brokerconf.ConfigFile))
+	logins := map[string]*nats.Conn{}
+	for name, file := range map[string]string{"needsyou": brokerconf.NeedsYouCred, "owner": brokerconf.OwnerCred, "agent": brokerconf.AgentCred,
+		"monitor": brokerconf.MonitorCred, "caller": brokerconf.CallerCred, "pool": brokerconf.PoolCred, "jobs": brokerconf.JobsCred} {
+		c, err := brokerconf.LoadCredentials(filepath.Join(dir, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		logins[name] = pooltest.Connect(t, srv, nats.UserInfo(c.User, c.Password))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	js, _ := jetstream.New(logins["needsyou"])
+	cfg := needsyou.Config{OutOfReachSeconds: 60, PodListHours: 12, AnswerHours: 12, ContextMaxChars: 100}
+	svc, err := needsyou.Open(ctx, needsyou.Options{Config: cfg, JS: js})
+	if err != nil {
+		t.Fatalf("the needs-you login could not open its bucket: %v", err)
+	}
+	stop, err := svc.Serve(logins["needsyou"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+
+	call := func(nc *nats.Conn, subject string) error {
+		_, err := nc.Request(subject, []byte(`{"v":1}`), time.Second)
+		return err
+	}
+	for _, subject := range []string{needsyou.SubjectList, needsyou.Subject("pc", "laptop", needsyou.OpCollect)} {
+		if err := call(logins["owner"], subject); err != nil {
+			t.Errorf("the owner could not call %s: %v", subject, err)
+		}
+	}
+	for _, subject := range []string{needsyou.Subject("pod", "run-1", needsyou.OpCollect), needsyou.Subject("pod", "run-1", needsyou.OpPut)} {
+		if err := call(logins["owner"], subject); !errors.Is(err, nats.ErrNoResponders) {
+			t.Errorf("the owner called a pod's subject %s: %v", subject, err)
+		}
+	}
+	for _, name := range []string{"agent", "monitor", "caller"} {
+		for _, subject := range []string{needsyou.SubjectList, needsyou.SubjectAnswer, needsyou.Subject("pc", "laptop", needsyou.OpPut)} {
+			if err := call(logins[name], subject); !errors.Is(err, nats.ErrNoResponders) {
+				t.Errorf("the %s login called %s: %v", name, subject, err)
+			}
+		}
+	}
+	denied := func() context.Context {
+		c, cancel := context.WithTimeout(ctx, time.Second)
+		t.Cleanup(cancel)
+		return c
+	}
+	for name, nc := range logins {
+		njs, _ := jetstream.New(nc)
+		if name != "needsyou" {
+			if _, err := njs.KeyValue(denied(), needsyou.Bucket); err == nil {
+				t.Errorf("the %s login reached the needs-you bucket", name)
+			}
+		}
+	}
+	for _, bucket := range []string{pool.Bucket, jobs.Bucket} {
+		if _, err := js.KeyValue(denied(), bucket); err == nil {
+			t.Errorf("the needs-you login reached the %s bucket", bucket)
+		}
 	}
 }
