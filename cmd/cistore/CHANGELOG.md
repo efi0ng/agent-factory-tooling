@@ -1,5 +1,9 @@
 # cistore changelog
 
+## 0.3.1
+
+No change in what it does: it is rebuilt because the needs-you service package it includes changed (an answer whose question went is kept and shown as not delivered).
+
 ## 0.3.0
 
 `serve`'s auth callout gives every job token the right to publish `needsyou.pod.<its id>.*` as well: its own list of what waits on the owner, and its own answers, through the CI account's needs-you service. A token can never send an answer, read the merged list or speak for another pod or a computer. Needs the broker config `pod-pool broker-config` now writes; the rest of what a token may do is unchanged.

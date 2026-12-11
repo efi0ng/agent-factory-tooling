@@ -1,5 +1,9 @@
 # needs-you changelog
 
+## 0.1.2
+
+needs-you answers are no longer lost when their question goes. An answer whose question has left its session is kept and shown as not delivered with its text, and one for a question that changed is never typed into the new one. A question box that was answered or dismissed (Claude Code) ends its line, and the line keeps one title while the terminal is also reported as blocked. OpenCode 2.x sessions are read through its background service (`opencode api`), which is never started for it; 1.x still works, and the one that answered last is tried first. A title no longer keeps a stray `**`.
+
 ## 0.1.1
 
 needs-you now lists a message that ends with the `**Needs you**` marker even when it holds no `**Question:**` field it can read (for example lettered headings with numbered answers) and does not end in a question mark. It shows as one line titled by the first line after the marker, with the message as its context and the reply box. A persistent (PM) session shows such a message too, though it still reads no plain question lines. A marker block that also has readable questions lists only those.

@@ -1,5 +1,9 @@
 # review changelog
 
+## 0.7.8
+
+No change in what it does: it is rebuilt because the needs-you service package it includes changed (an answer whose question went is kept and shown as not delivered).
+
 ## 0.7.7
 
 Nothing changes for this tool: it shares the broker config package, which now also makes the needs-you service's login and the owner's computers' login.

@@ -1,5 +1,9 @@
 # dev-pod changelog
 
+## 0.5.1
+
+No change in what it does: it is rebuilt because the needs-you service package it includes changed (an answer whose question went is kept and shown as not delivered).
+
 ## 0.5.0
 
 New optional `[needs_you]` table (it needs `[report]`): the idle guard runs the pod's `needs-you sync` every `every_seconds`, with its broker calls going through cistore's session (root's), never the work user's. A pod with an unanswered question is kept past `idle_minutes`, up to `keep_hours` (the pool's own limit still applies); once the question is answered the idle clock starts again. A `sync` that fails or hangs (stopped after `timeout_seconds`, at least 90, with everything it started) keeps no pod and holds up no report, idle clock or removal. The guard adds the `needs-you` program to `idle_ignore` and `idle_ignore_children` itself. Absent, nothing runs; a pod needs `needs-you` and `cistore` on it, and a needs-you file with `source = "pod.<id>"` and a `state_dir` the work user can write (no `[broker]` is read). Pods already running keep the guard they were started with.
