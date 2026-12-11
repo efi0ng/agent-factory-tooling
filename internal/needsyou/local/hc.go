@@ -55,7 +55,6 @@ type Terminal struct {
 	Status                    string // idle, working, done, blocked, error, or "" for a program that reports none
 	StatusKind, StatusMsg     string // what a blocked terminal waits for
 	StatusAt                  time.Time
-	Labels                    map[string]string
 }
 
 // Blocked says a person is needed: a permission prompt or a question box. Nothing is ever typed into it.
@@ -143,7 +142,6 @@ func (h HCCommand) Get(ctx context.Context, address string) (Terminal, error) {
 		CreatedMS  int64  `json:"created_ms"`
 		State      string `json:"state"`
 		StatusMS   int64  `json:"status_ms"`
-		Labels     map[string]string
 		Foreground struct {
 			Name string `json:"name"`
 			PID  int    `json:"pid"`
@@ -161,7 +159,7 @@ func (h HCCommand) Get(ctx context.Context, address string) (Terminal, error) {
 		return Terminal{}, ErrGone
 	}
 	t := Terminal{Address: address, Name: g.Name, Agent: g.Status.App, PID: g.Foreground.PID, CreatedMS: g.CreatedMS,
-		Status: g.Status.State, StatusKind: g.Status.Kind, StatusMsg: g.Status.Msg, Labels: g.Labels,
+		Status: g.Status.State, StatusKind: g.Status.Kind, StatusMsg: g.Status.Msg,
 		StatusAt: time.UnixMilli(g.StatusMS)}
 	if t.PID == 0 {
 		t.PID = g.PID

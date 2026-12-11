@@ -125,7 +125,7 @@ func apiEvent(m apiMessage) (Event, bool) {
 	at := time.UnixMilli(m.Time.Created)
 	switch m.Type {
 	case "user":
-		return Event{Prompt: true, Owner: m.Text != "" && !FromHC(m.Text), At: at, Text: m.Text}, true
+		return Event{Prompt: true, At: at, Text: m.Text}, true
 	case "assistant":
 		e := Event{At: at}
 		for _, b := range m.Content {

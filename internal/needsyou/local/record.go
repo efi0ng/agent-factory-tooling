@@ -2,17 +2,14 @@ package local
 
 import (
 	"context"
-	"regexp"
 	"strings"
 	"time"
 )
 
 // Event is one thing a session's record says happened, in order: a message of the agent (Text is what it ends in, empty
-// when it ends in a tool call; Box when that call is a question box) or a prompt (Owner when the record has it as a person's own, not a note, a notification,
-// another agent's message or a scheduled prompt).
+// when it ends in a tool call; Box when that call is a question box) or a prompt.
 type Event struct {
 	Prompt bool
-	Owner  bool
 	At     time.Time
 	Text   string
 	Box    string // a question box the message ended in (a tool call that waits for the owner): its question
@@ -31,11 +28,6 @@ type Reader interface {
 	Agent() string // the name hc gives the program: claude-code, opencode, pi
 	Read(ctx context.Context, t Terminal, peers []Terminal) (Record, error)
 }
-
-var hcTagRe = regexp.MustCompile(`^\s*<hc[\s>]`)
-
-// FromHC says the text is one `hc` typed itself: a note or a tagged send. It never counts as the owner's.
-func FromHC(text string) bool { return hcTagRe.MatchString(text) }
 
 // SameText compares prompt texts the way a record keeps them: line ends and outer blanks do not matter.
 func SameText(a, b string) bool { return norm(a) == norm(b) }

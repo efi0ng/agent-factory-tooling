@@ -45,7 +45,7 @@ func events(msgs ...string) Record {
 	rec := Record{Session: "s", Certain: true}
 	for i, m := range msgs {
 		prompt := strings.HasPrefix(m, "> ")
-		rec.Events = append(rec.Events, Event{Prompt: prompt, Owner: prompt, Text: strings.TrimPrefix(m, "> "), At: t0.Add(time.Duration(i) * time.Minute)})
+		rec.Events = append(rec.Events, Event{Prompt: prompt, Text: strings.TrimPrefix(m, "> "), At: t0.Add(time.Duration(i) * time.Minute)})
 	}
 	return rec
 }

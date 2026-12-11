@@ -60,7 +60,7 @@ func (p Pi) Read(_ context.Context, t Terminal, peers []Terminal) (Record, error
 			switch l.Message.Role {
 			case "user":
 				text := claudeText(l.Message.Content)
-				events = append(events, Event{Prompt: true, Owner: !FromHC(text), At: at, Text: text})
+				events = append(events, Event{Prompt: true, At: at, Text: text})
 			case "assistant":
 				text, _, _, ended := claudeEnd(l.Message.Content)
 				if ended {
