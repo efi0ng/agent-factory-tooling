@@ -1,6 +1,6 @@
 # Names what a session's repositories hold that exists nowhere else: uncommitted files, stashes, and commits that no
 # remote-tracking branch contains (on any local branch, or a detached head), in every worktree of every repository given.
-# Prints one line for each, and exits 1 when there is any or when it could not look (a missing folder, a git failure).
+# Prints one line for each (a worktree's uncommitted files are one line that counts them), and exits 1 when there is any or when it could not look (a missing folder, a git failure).
 # Only local git runs, as the user who runs this, and nothing is asked. The caller bounds the time: a look that ran out
 # of it is not an exit 0.
 #
@@ -19,13 +19,22 @@ note() { printf '%s\n' "$1"; found=1; }
 # unseen DIR REV: how many commits REV (in DIR's repository) has that no remote-tracking branch contains; fails when git does.
 unseen() { git -C "$1" rev-list --count "$2" --not --remotes 2>/dev/null </dev/null; }
 
-look_tree() { # a worktree: uncommitted files, a detached head's commits
+# changes TREE: "N uncommitted file(s), +A -D" over TREE's tracked changes against HEAD and its untracked files that git
+# does not ignore (a binary file counts as a file with no lines); says the count failed when git could not make it.
+changes() {
+  failed='uncommitted changes (git could not count them)'
+  tracked=$(git -C "$1" diff --numstat HEAD 2>/dev/null </dev/null) || { printf '%s' "$failed"; return; }
+  git -C "$1" ls-files --others --exclude-standard >/dev/null 2>&1 </dev/null || { printf '%s' "$failed"; return; }
+  untracked=$(cd "$1" 2>/dev/null && git ls-files --others --exclude-standard -z 2>/dev/null </dev/null |
+    xargs -0r -I{} git diff --no-index --numstat -- /dev/null {} 2>/dev/null) # xargs reads the names: no </dev/null here
+  printf '%s\n%s\n' "$tracked" "$untracked" | awk -F'\t' 'NF >= 3 { n++; if ($1 != "-") a += $1; if ($2 != "-") d += $2 }
+    END { printf "%d uncommitted file%s, +%d -%d", n, (n == 1 ? "" : "s"), a, d }'
+}
+
+look_tree() { # a worktree: uncommitted files (one line, named by the folder), a detached head's commits
   tree=$1
   status=$(git -C "$tree" status --porcelain 2>/dev/null </dev/null) || { note "$tree: git status failed"; return; }
-  if [ -n "$status" ]; then
-    printf '%s\n' "$status" | head -20 | while read -r line; do printf '%s: uncommitted %s\n' "$tree" "$line"; done
-    found=1
-  fi
+  [ -z "$status" ] || note "${tree##*/}: $(changes "$tree")"
   git -C "$tree" symbolic-ref -q HEAD >/dev/null 2>&1 </dev/null
   case $? in
     0) ;; # on a branch: look_repo counts its commits

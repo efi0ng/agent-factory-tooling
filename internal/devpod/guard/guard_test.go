@@ -99,7 +99,7 @@ func TestTheLookNamesEveryKindOfUnpushedWorkAndAFailedLookCountsAsUnpushed(t *te
 		prepare func(t *testing.T, work string)
 		want    string
 	}{
-		"an uncommitted file": {func(t *testing.T, w string) { os.WriteFile(filepath.Join(w, "scratch.txt"), []byte("x"), 0o600) }, "uncommitted ?? scratch.txt"},
+		"an uncommitted file": {func(t *testing.T, w string) { os.WriteFile(filepath.Join(w, "scratch.txt"), []byte("x"), 0o600) }, "work: 1 uncommitted file, +1 -0"},
 		"a stash": {func(t *testing.T, w string) {
 			os.WriteFile(filepath.Join(w, "first"), []byte("changed"), 0o600)
 			git(t, w, "stash", "-q")
@@ -169,6 +169,45 @@ func TestTheLookNamesEveryKindOfUnpushedWorkAndAFailedLookCountsAsUnpushed(t *te
 			t.Fatalf("want exit 124, got %v", err)
 		}
 	})
+}
+
+// VRL-1016: a worktree's uncommitted files are one line, named by the folder, counting files and lines added and removed
+// over tracked changes against HEAD and untracked files git does not ignore; no file is named. A count git cannot make
+// still prints a line and still exits 1.
+func TestTheLookSumsUpAWorktreesUncommittedFilesInOneLine(t *testing.T) {
+	work := clone(t)
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(work, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("kept", "a\nb\nc\n")
+	write("gone", "a\nb\n")
+	write(".gitignore", "ignored*\n")
+	git(t, work, "add", "kept", "gone", ".gitignore")
+	git(t, work, "commit", "-q", "-m", "more")
+	git(t, work, "push", "-q", "origin", "main")
+	write("kept", "a\nB\nc\nd\n")          // +2 -1
+	os.Remove(filepath.Join(work, "gone")) // -2
+	write("staged", "s\n")                 // +1, staged only
+	git(t, work, "add", "staged")
+	for i := range 12 { // +12 over 12 untracked files
+		write("new"+strings.Repeat("x", i), "n\n")
+	}
+	write("binary", "\x00\x01\n\x00") // a file with no lines
+	write("ignored.log", "1\n2\n3\n") // not counted
+	rc, out := look(t, work)
+	if want := "work: 16 uncommitted files, +15 -3\n"; rc != 1 || out != want {
+		t.Fatalf("exit %d, want 1 with %q: %q", rc, want, out)
+	}
+
+	unborn := filepath.ToSlash(filepath.Join(t.TempDir(), "unborn"))
+	git(t, filepath.Dir(unborn), "init", "-q", unborn)
+	os.WriteFile(filepath.Join(unborn, "first"), []byte("x\n"), 0o600)
+	if rc, out := look(t, unborn); rc != 1 || out != "unborn: uncommitted changes (git could not count them)\n" {
+		t.Fatalf("a count git cannot make: exit %d: %q", rc, out)
+	}
 }
 
 // Claim 1 (work lost): a repository the session cloned that the project does not list is looked at too, wherever it is
@@ -410,12 +449,13 @@ func TestTheReportShowsEachStateAndGoesOnAfterTheMarkerIsCleared(t *testing.T) {
 	})
 	t.Run("unpushed work is named, in at most 10 lines, and keeps the marker", func(t *testing.T) {
 		dirty := clone(t)
-		for i := range 15 {
-			os.WriteFile(filepath.Join(dirty, "scratch"+strings.Repeat("x", i)+".txt"), []byte("x"), 0o600)
+		for i := range 15 { // 15 lines: one for each branch
+			git(t, dirty, "switch", "-q", "-c", "feature"+strings.Repeat("x", i))
+			commit(t, dirty, "commit"+strings.Repeat("x", i))
 		}
 		r, out := one(t, dirty, "", "step 0; step 1800")
 		b := r.Body
-		if b.Unpushed == nil || !*b.Unpushed || len(b.Detail) != 10 || !strings.Contains(b.Detail[0], "uncommitted") || b.GoesInS != nil || !strings.Contains(out, "1800 kept") {
+		if b.Unpushed == nil || !*b.Unpushed || len(b.Detail) != 10 || !strings.Contains(b.Detail[0], "has 1 commit(s)") || b.GoesInS != nil || !strings.Contains(out, "1800 kept") {
 			t.Fatalf("%+v\n%s", b, out)
 		}
 	})
