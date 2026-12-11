@@ -33,6 +33,10 @@
 // types waiting answers into the sessions that asked, and prints the merged list as JSON. `watch` runs sync every 10
 // seconds in the background. `list` reads the merged list only. `answer` sends the owner's answer to one question.
 //
+// On a pod the work user never holds the pod's login: the guard runs `cistore needs-you -- needs-you sync --bus-stdio ...`
+// as root, and `sync` writes each request as a line on its output and reads the reply from its input (package relay), so
+// the file needs no [broker] and the output is not the list. Only root's `cistore` session reaches the broker.
+//
 // Exit codes: 0 done; 1 failed; 2 usage or config.
 package main
 

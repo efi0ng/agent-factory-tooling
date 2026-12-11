@@ -58,25 +58,31 @@ func spawnSession(jobPath string) error {
 // callSession sends one request and waits for the answer: connecting and the call itself are within the limits of
 // Decision 19 (60 s to join and connect, 120 s a call).
 func (a *app) callSession(jobPath string, req sessionRequest) error {
+	_, err := a.callSessionReply(jobPath, req)
+	return err
+}
+
+// callSessionReply is callSession and the session's answer.
+func (a *app) callSessionReply(jobPath string, req sessionRequest) (sessionReply, error) {
 	conn, err := a.sessionConn(jobPath)
 	if err != nil {
-		return err
+		return sessionReply{}, err
 	}
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(connectLimit + callLimit + 5*time.Second))
 	data, _ := json.Marshal(req)
 	if _, err := conn.Write(append(data, '\n')); err != nil {
-		return errors.New("the session did not take the request")
+		return sessionReply{}, errors.New("the session did not take the request")
 	}
 	line, err := bufio.NewReader(conn).ReadBytes('\n')
 	var rep sessionReply
 	if err != nil || json.Unmarshal(line, &rep) != nil {
-		return errors.New("the session did not answer")
+		return sessionReply{}, errors.New("the session did not answer")
 	}
 	if !rep.OK {
-		return errors.New(rep.Error)
+		return rep, errors.New(rep.Error)
 	}
-	return nil
+	return rep, nil
 }
 
 // putViaSession is `put` in client mode.

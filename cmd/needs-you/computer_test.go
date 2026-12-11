@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +16,7 @@ import (
 	"github.com/efi0ng/agent-factory-tooling/internal/brokerconf"
 	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
 	"github.com/efi0ng/agent-factory-tooling/internal/needsyou/local"
+	"github.com/efi0ng/agent-factory-tooling/internal/needsyou/relay"
 	"github.com/efi0ng/agent-factory-tooling/internal/pool"
 )
 
@@ -59,5 +63,37 @@ func TestListWithTheServiceOutOfReachPrintsTheLastListAndItsTime(t *testing.T) {
 	errs.Reset()
 	if code := run([]string{"list", "--config", bad}, &out, &errs); code == 0 || !strings.Contains(errs.String(), "source is needed") {
 		t.Errorf("a source that is not kind.name: %d %s", code, errs.String())
+	}
+}
+
+// A pod's `sync --bus-stdio` holds no login: its requests are lines on its output for root's relay, the replies come on its
+// input, the output holds nothing else (no list), and it exits 0 when the relay answered.
+func TestSyncOnAPodSendsItsRequestsAsLinesForTheRelayAndPrintsNoList(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "pod.toml")
+	text := fmt.Sprintf("source = \"pod.j1\"\nstate_dir = %q\n", filepath.ToSlash(filepath.Join(dir, "state")))
+	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir) // no hc: the sessions cannot be read, the list is empty
+	reqR, reqW := io.Pipe()
+	repR, repW := io.Pipe()
+	stdin = repR
+	t.Cleanup(func() { stdin = os.Stdin })
+	subjects := make(chan string, 10)
+	go relay.Serve(context.Background(), reqR, repW, func(_ context.Context, subject string, _ []byte) ([]byte, error) {
+		subjects <- subject
+		return []byte(`{"v":1,"ok":true}`), nil
+	})
+	var errs bytes.Buffer
+	code := run([]string{"sync", "--bus-stdio", "--config", file}, reqW, &errs)
+	reqW.Close()
+	close(subjects)
+	var got []string
+	for s := range subjects {
+		got = append(got, s)
+	}
+	if code != 0 || len(got) == 0 || got[0] != "needsyou.pod.j1.put" || !slices.Contains(got, "needsyou.pod.j1.collect") {
+		t.Fatalf("exit %d, requests %v: %s", code, got, errs.String())
 	}
 }

@@ -19,6 +19,7 @@ import (
 
 	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
 	"github.com/efi0ng/agent-factory-tooling/internal/needsyou/local"
+	"github.com/efi0ng/agent-factory-tooling/internal/needsyou/relay"
 	"github.com/efi0ng/agent-factory-tooling/internal/pool/client"
 )
 
@@ -29,11 +30,16 @@ const callTimeout = 15 * time.Second
 type lazyBus struct {
 	cfg  local.Config
 	cred string
-	mu   sync.Mutex
-	conn *nats.Conn
+	// relayed, when set, is the service as a pod's work user reaches it: through root's relay, never with a login of its own.
+	relayed *relay.Conn
+	mu      sync.Mutex
+	conn    *nats.Conn
 }
 
 func (b *lazyBus) client() (needsyou.Client, error) {
+	if b.relayed != nil {
+		return needsyou.Client{Conn: b.relayed, Kind: b.cfg.Kind(), Name: b.cfg.Name()}, nil
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.conn == nil || b.conn.IsClosed() {
@@ -82,6 +88,9 @@ func (b *lazyBus) List(ctx context.Context) ([]needsyou.SourceView, error) {
 	return call(ctx, b, func(ctx context.Context, c needsyou.Client) ([]needsyou.SourceView, error) { return c.List(ctx) })
 }
 
+// stdin is where `sync --bus-stdio` reads the relay's replies (a test replaces it).
+var stdin io.Reader = os.Stdin
+
 // computer is what the four commands share: the file's settings and the service.
 type computer struct {
 	cfg         local.Config
@@ -128,11 +137,16 @@ func syncCommand(ctx context.Context, args []string, out, errs io.Writer) error 
 	flags := flag.NewFlagSet("sync", flag.ContinueOnError)
 	flags.SetOutput(errs)
 	only := flags.String("only", "", "limit it to these terminals (addresses or names), comma-separated")
+	busStdio := flags.Bool("bus-stdio", false, "a pod: send the requests as lines on the output and read the replies from the input, for `cistore needs-you` to forward; no list is printed")
 	c, err := openComputer(flags, args)
 	if err != nil {
 		return err
 	}
 	defer c.bus.Close()
+	if *busStdio {
+		c.bus.relayed = relay.New(stdin, out)
+		out = io.Discard // the output is the relay's
+	}
 	s := c.syncer(splitOnly(*only), slog.New(slog.NewTextHandler(errs, nil)))
 	merged, deliver, err := s.Sync(ctx)
 	if err != nil {

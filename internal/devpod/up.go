@@ -298,6 +298,10 @@ func (b *bringing) guard(ctx context.Context) error {
 	s := guard.Settings{Idle: b.c.Idle(), WorkUser: b.c.WorkUser, Repos: b.c.Repos, Ignore: b.c.IdleIgnore, IgnoreChildren: b.c.IdleIgnoreChildren}
 	if b.c.Report != nil && b.reportNote == "" {
 		s.Cistore, s.Status = b.c.Report.CistorePath(), b.c.Report.Status
+		if n := b.c.NeedsYou; n != nil {
+			s.NeedsYou = &guard.NeedsYou{Binary: n.BinaryPath(), File: n.File, Every: time.Duration(n.EverySeconds) * time.Second,
+				Timeout: time.Duration(n.TimeoutSeconds) * time.Second, Keep: time.Duration(n.KeepHours) * time.Hour}
+		}
 	}
 	_, err := b.root(ctx, s.InstallCommand(), nil)
 	if err != nil {

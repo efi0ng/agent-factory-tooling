@@ -9,10 +9,16 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
+// Conn is what a client needs of a broker connection: one request and its reply. *nats.Conn is one; a pod's work user has
+// the relay's instead (package relay), which never holds the pod's token.
+type Conn interface {
+	RequestWithContext(ctx context.Context, subject string, data []byte) (*nats.Msg, error)
+}
+
 // Client calls the service over a broker connection. Kind and Name say which source its put, collect and confirm are
 // for; the broker's rights for the login decide whether it may.
 type Client struct {
-	Conn       *nats.Conn
+	Conn       Conn
 	Kind, Name string
 }
 

@@ -28,6 +28,14 @@ It looks for unpushed work every minute while the session is idle and every 5 mi
 
 After it clears the marker the guard keeps running and keeps reporting, with `removing` true, so a removal that fails does not go silent. If the session works again after that, the guard does not write the marker back (the watchdog removes the pod) and the report says `working` with `removing` true.
 
+## What waits on the owner
+
+With `[needs_you]` in the project file (it needs `[report]`: the broker is reached through cistore's session), the guard runs the pod's `needs-you sync` every `every_seconds` (at least 30), in the background and one at a time, as `cistore needs-you -- needs-you sync --bus-stdio --config <file>`. `cistore` runs as root and the `sync` as the work user: the work user reads the harness records and types the owner's answers, and sends each broker request as a line to `cistore`, which passes it to its session, the only holder of the job token and the broker connection. The work user can reach neither: the session's socket is in root's folder and takes the request from root only, and the request is sent under the session's own job, so a list can never land under another name. The `sync` file is the project's (it is not made by `up`): `source = "pod.<id>"` (only a label here: the service names the source by the job), a `state_dir` the work user can write, and no `[broker]`. `hc` and the harness records must be readable by the work user; a session in tmux (not `hc`) is not seen.
+
+* The run is stopped after `timeout_seconds` (at least 90: `sync` may wait up to 60 s on the owner's unfinished draft to type) and killed with everything it started. It is never waited for, so a hung or failing `sync` holds up no report, idle clock or removal. The guard takes `needs-you` and what it runs (`hc`, the harnesses) for no work: it adds the binary's name to `idle_ignore` and `idle_ignore_children`.
+* A pod whose last good run (at most three runs old) says a question is open is kept for `keep_hours` of idle time instead of `idle_minutes` (12 hours: the pool's own limit; the owner may shorten it later), and the report's `goes_in_s` counts to that. When a good run sees the list empty again the idle clock starts again from that run. A run that fails (a non-zero exit, a service that answered nothing, a run that ran out of time) is a good run for nothing: after three minutes without one the idle rule alone applies, so a failing `sync` keeps no pod. The question count is what the last accepted list held, so the work user can only keep its own pod, as long as the pool allows.
+* Needs `needs-you`, `cistore`, `setpriv`, `getent` and `timeout` on the pod. The guard keeps the last run's error output in `/var/lib/pod-pool/dev-report/needs.err` (root's).
+
 ## Reports
 
 A pod that asked for a token reports its state every 60 s, through `cistore report`, to whoever watches the pods (the monitor reads them with `cistore.reports`). The message is the envelope every kind of pod uses, `{"v":1,"kind":"dev","every_s":60,"body":{...}}`; the body is:
@@ -52,7 +60,7 @@ The report is built with `jq`, so a name with any bytes cannot break the JSON; i
 
 ## The project file
 
-TOML; every key is needed except `idle_ignore_children`, `[commands.update]`, `[[secret_files]]` and `[report]` (in which `cistore` and `status` are optional); unknown keys are refused. A secret is never in the file: a secret file names the environment variable that holds its text.
+TOML; every key is needed except `idle_ignore_children`, `[commands.update]`, `[[secret_files]]`, `[report]` (in which `cistore` and `status` are optional) and `[needs_you]` (in which `binary` is optional); unknown keys are refused. A secret is never in the file: a secret file names the environment variable that holds its text.
 
 ```toml
 ssh_key_file      = "~/.ssh/dev-pod"   # the caller's own key; made (ed25519) when missing
@@ -87,4 +95,11 @@ driver_credentials_file = "~/.config/cistore/driver.json"  # the login that may 
 kind                    = "dev-pod"                        # a kind of `cistore serve` that only reports (report_kinds)
 cistore                 = "/usr/local/bin/cistore"         # optional: cistore on the pod (this is the default)
 status                  = "git -C project log -1 --format='{\"head\":\"%h\"}'"   # optional: prints one JSON line; as the work user, 20 s at most
+
+[needs_you]                            # optional, needs [report]: the pod's questions for the owner (see "What waits on the owner")
+file            = "/home/worker/.config/needs-you/pod.toml"   # the pod's needs-you file
+binary          = "/usr/local/bin/needs-you"                  # optional: this is the default
+every_seconds   = 60                                           # at least 30
+timeout_seconds = 120                                          # at least 90
+keep_hours      = 12                                           # a pod with an unanswered question is kept this long idle; not below idle_minutes
 ```
