@@ -30,7 +30,8 @@
 //
 // `sync` reads every live session of `hc` (Claude Code, OpenCode, PI), sends this source's whole list when it changed,
 // types waiting answers into the sessions that asked, and prints the merged list as JSON. `watch` runs sync every 10
-// seconds in the background. `list` reads the merged list only. `answer` sends the owner's answer to one question, named by its session and key, or with `--dismiss` clears it without typing anything.
+// seconds in the background. `list` reads the merged list only. `answer` sends the owner's answer to one question, named
+// by its session and key, or with `--dismiss` clears it without typing anything.
 //
 // On a pod the work user never holds the pod's login: the guard runs `cistore needs-you -- needs-you sync --bus-stdio ...`
 // as root, and `sync` writes each request as a line on its output and reads the reply from its input (package relay), so
