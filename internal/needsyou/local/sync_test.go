@@ -14,15 +14,20 @@ import (
 
 // Claim 8: the format is read in all its forms; a message without it that ends in a question is a plain line.
 func TestTheFormatIsReadInAllItsForms(t *testing.T) {
-	single, ok := ParseBlock("Some talk first.\n\n---\n**Needs you**\n\n**Question:** Keep the rules?\n**Issue:** ABC-12\n**Why:** They also let sessions upload.\n1. **Drop them (recommended):** the tab removes both.\n2. **Keep them:** PR #239 stays.\n\n---")
-	want := Asked{Title: "Keep the rules?", Issue: "ABC-12", Why: "They also let sessions upload.", Options: []needsyou.Option{
+	single, ok := ParseBlock("Some talk first.\n\n---\n**Needs you**\n\n**Question:** Keep the rules?\n**Key:** ABC-12-rules\n**Why:** They also let sessions upload.\n1. **Drop them (recommended):** the tab removes both.\n2. **Keep them:** PR #239 stays.\n\n---")
+	want := Asked{Key: "ABC-12-rules", Title: "Keep the rules?", Why: "They also let sessions upload.", Options: []needsyou.Option{
 		{Label: "Drop them", Detail: "the tab removes both.", Recommended: true}, {Label: "Keep them", Detail: "PR #239 stays."}}}
 	if !ok || len(single.Questions) != 1 || !reflect.DeepEqual(single.Questions[0], want) {
 		t.Errorf("one question: %+v", single)
 	}
-	several, _ := ParseBlock("---\n**Needs you**\n\n**Question A:** First?\n**Issue:** ABC-1\n**Later:** after PR #242 lands\n1. **Yes:** a\n\n**Question B:** Second?\n**Why:** two lines\nof reason\n1. **No (recommended):** b\n**Settled:** Old one?\n\n---")
+	// The issue is the key's start; a stale `**Issue:**` line is no field and changes nothing.
+	old, _ := ParseBlock("**Needs you**\n\n**Question:** Keep?\n**Key:** ABC-12-rules\n**Issue:** ZZZ-9\n**Why:** because\n")
+	if q := fromAsked(Terminal{}, Record{}, old.Questions[0], time.Time{}); q.Issue != "ABC-12" || q.Why != "because" {
+		t.Errorf("the issue of a keyed question comes from its key: %+v", q)
+	}
+	several, _ := ParseBlock("---\n**Needs you**\n\n**Question A:** First?\n**Key:** ABC-1-first\n**Later:** after PR #242 lands\n1. **Yes:** a\n\n**Question B:** Second?\n**Why:** two lines\nof reason\n1. **No (recommended):** b\n**Settled:** old-key\n\n---")
 	if len(several.Questions) != 2 || several.Questions[0].Later != "after PR #242 lands" || several.Questions[1].Why != "two lines of reason" ||
-		!several.Questions[1].Options[0].Recommended || !reflect.DeepEqual(several.Settled, []string{"Old one?"}) {
+		!several.Questions[1].Options[0].Recommended || !reflect.DeepEqual(several.Settled, []string{"old-key"}) {
 		t.Errorf("lettered, later and settled: %+v", several)
 	}
 	if _, ok := ParseBlock("The format is:\n```\n**Needs you**\n**Question:** Quoted?\n```\nThat is all."); ok {
@@ -118,7 +123,7 @@ func TestNothingIsTypedIntoABlockedSession(t *testing.T) {
 		r3.s.Readers = []Reader{&OpenCode{Run: oc}}
 		r3.hc.set(Terminal{Address: "t1", Agent: "opencode", Cwd: "/work"})
 		m3 := r3.run()
-		r3.bus.answer("a1", "ses_1", "Question box: Pick a pet?", "1")
+		r3.bus.answerKey("a1", "ses_1", "Question box: Pick a pet?", "1")
 		r3.run()
 		if titlesOf(m3) != "Question box: Pick a pet?" || len(r3.hc.sent) != 0 || r3.bus.confirmed["a1"] != "answer in its tab" {
 			t.Errorf("v2=%v question box: %q, typed %v, confirmed %q", v2, titlesOf(m3), r3.hc.sent, r3.bus.confirmed["a1"])
@@ -151,7 +156,7 @@ func TestAnAnswerIsNeverTypedTwice(t *testing.T) {
 	r2.run()
 	a := r2.bus.answer("a1", "sess-a", "Shall I?", "1")
 	if err := r2.s.Store.SaveDeliveries(Deliveries{Entries: []Delivery{{ID: "a1", AnswerAt: a.At, Terminal: "t1", Session: "sess-a",
-		Title: "Shall I?", Text: "1", Phase: PhaseTyping, IntentAt: r2.now}}}); err != nil {
+		Key: slug("Shall I?"), Text: "1", Phase: PhaseTyping, IntentAt: r2.now}}}); err != nil {
 		t.Fatal(err)
 	}
 	r2.run()
@@ -183,7 +188,7 @@ func TestAnAnswerIsNeverTypedTwice(t *testing.T) {
 func TestADeliveredAnswerClearsItsOwnQuestionOnly(t *testing.T) {
 	r := newRig(t)
 	r.addClaude("t1", 101, "sess-a")
-	r.claude.say("sess-a", "---\n**Needs you**\n\n**Question A:** First?\n1. **Yes:** a\n\n**Question B:** Second?\n1. **No:** b\n\n---")
+	r.claude.say("sess-a", "---\n**Needs you**\n\n**Question A:** First?\n**Key:** first\n1. **Yes:** a\n\n**Question B:** Second?\n**Key:** second\n1. **No:** b\n\n---")
 	r.hc.onSend = func(_, text string) { r.claude.prompt("sess-a", "human", "typed", text) }
 	if got := titlesOf(r.run()); got != "First?|Second?" {
 		t.Fatalf("asked: %s", got)
@@ -194,15 +199,16 @@ func TestADeliveredAnswerClearsItsOwnQuestionOnly(t *testing.T) {
 	if got != "Second?" || r.bus.confirmed["a1"] != "delivered" {
 		t.Errorf("after the answer: %q, confirmed %v; only First? goes", got, r.bus.confirmed)
 	}
-	// A prompt the owner types in the tab clears what is left.
+	// A prompt the owner types in the tab clears nothing.
 	r.claude.prompt("sess-a", "human", "typed", "go on")
-	if got := titlesOf(r.run()); got != "" {
+	if got := titlesOf(r.run()); got != "Second?" {
 		t.Errorf("the owner's own prompt left %q", got)
 	}
 }
 
-// Claim 5: only an owner's typed prompt clears an agent's questions, in each harness; a manager's clear one at a time.
-func TestOnlyAnOwnersPromptClearsAnAgentsQuestions(t *testing.T) {
+// Claim 5: in each harness a question stays whatever the session records, an owner's prompt or the agent's next
+// message, until the agent settles it by its key; a question nobody keyed lasts until the agent's next message.
+func TestAKeyedQuestionStaysAcrossPromptsAndMessagesUntilSettled(t *testing.T) {
 	for _, name := range []string{"claude-code", "opencode", "opencode 2.x", "pi"} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
@@ -216,55 +222,38 @@ func TestOnlyAnOwnersPromptClearsAnAgentsQuestions(t *testing.T) {
 				r.s.Readers = nil
 			}
 			h.rig(r, "t1")
-			ask := func() { h.say(format("Shall I?")) }
+			h.say(format("Shall I?"))
 			for kind, add := range h.notOwn {
-				ask()
 				add()
 				if got := titlesOf(r.run()); got != "Shall I?" {
 					t.Errorf("%s: a prompt that is %s cleared the question: %q", name, kind, got)
 				}
 			}
 			for kind, add := range h.owner {
-				ask()
-				if got := titlesOf(r.run()); got != "Shall I?" {
-					t.Fatalf("%s: not asked: %q", name, got)
-				}
 				add()
-				if got := titlesOf(r.run()); got != "" {
+				if got := titlesOf(r.run()); got != "Shall I?" {
 					t.Errorf("%s: the owner's %s prompt left %q", name, kind, got)
 				}
 			}
+			h.say("Working on something else.")
+			h.say("Is it fine to go on?")
+			if got := titlesOf(r.run()); got != "Is it fine to go on?|Shall I?" {
+				t.Errorf("%s: after other messages: %q", name, got)
+			}
+			h.say("Done.\n\n**Settled:** " + slug("Shall I?"))
+			if got := titlesOf(r.run()); got != "" {
+				t.Errorf("%s: after Settled, with the plain line gone at the next message: %q", name, got)
+			}
 		})
-	}
-
-	// A manager's session keeps each question until it is settled, however many prompts come.
-	r := newRig(t)
-	r.addClaude("t1", 101, "sess-pm")
-	pm := r.hc.terminals["t1"]
-	pm.Labels = map[string]string{"role": "pm"}
-	r.hc.set(pm)
-	r.s.PersistentLabel = "role=pm"
-	r.claude.say("sess-pm", format("First?"))
-	r.claude.say("sess-pm", format("Second?"))
-	r.claude.prompt("sess-pm", "human", "typed", "ok")
-	if got := titlesOf(r.run()); got != "First?|Second?" {
-		t.Errorf("a manager's questions after the owner's prompt: %q", got)
-	}
-	r.claude.say("sess-pm", "Done.\n\n---\n**Needs you**\n\n**Settled:** First?\n\n---")
-	if got := titlesOf(r.run()); got != "Second?" {
-		t.Errorf("after Settled: %q", got)
 	}
 }
 
 // A question box, dismissed or answered, ends its own line and nothing else: a tool result is not the owner's prompt, so
-// the questions a manager's session keeps stay.
+// the session's other questions stay.
 func TestAClosedQuestionBoxEndsItsLineOnly(t *testing.T) {
 	r := newRig(t)
 	r.addClaude("t1", 101, "sess-pm")
 	pm := r.hc.terminals["t1"]
-	pm.Labels = map[string]string{"role": "pm"}
-	r.hc.set(pm)
-	r.s.PersistentLabel = "role=pm"
 	r.claude.say("sess-pm", format("First?"))
 	r.claude.box("sess-pm", "tool-1", "Which editor?")
 	if got := titlesOf(r.run()); got != "First?|Question box: Which editor?" {
@@ -344,7 +333,7 @@ func TestTheListIsSentWhenItChangedOrTheServiceLostIt(t *testing.T) {
 	if got := titlesOf(r.run()); got != "Shall I?" || len(r.bus.puts) != 2 {
 		t.Errorf("a list the service lost: %q after %d puts", got, len(r.bus.puts))
 	}
-	r.claude.say("sess-a", format("Another?"))
+	r.claude.say("sess-a", format("Another?")+"\n**Settled:** shall-i")
 	r.bus.refuse = true
 	r.run()
 	r.bus.refuse = false
@@ -429,24 +418,22 @@ func TestAPullRequestHasOneLine(t *testing.T) {
 	}
 }
 
-// A message with the marker whose questions cannot be read is one line with the message as context, in a persistent
-// session too; a block that reads is still its questions.
+// A message with the marker whose questions cannot be read is one line with the message as context; a block that reads
+// is still its questions.
 func TestAMarkedMessageThatCannotBeReadIsOneLine(t *testing.T) {
 	unread := "Two things block the release.\n\n---\n**Needs you**\n\n**A. Where does the config live?**\n1. In the repo (recommended)\n2. In the home folder\n\n**B. Which port?**\n1. 8080\n2. 9090\n\nReply like A1 B1, or in your own words.\n\n---"
 	readable := "---\n**Needs you**\n\n**Question:** Keep the rules?\n1. **Yes:** a\n\n---"
-	for _, persistent := range []bool{false, true} {
-		rec := Record{Session: "s", Certain: true, Events: []Event{{Text: unread}}}
-		open := Open(Terminal{Address: "t1"}, rec, persistent, nil)
-		if len(open) != 1 || open[0].Title != "A. Where does the config live?" || !strings.Contains(open[0].Why, "Reply like A1 B1") ||
-			!strings.Contains(open[0].Why, "Two things block") || len(open[0].Options) != 0 {
-			t.Errorf("persistent=%v: unreadable marked message: %+v", persistent, open)
-		}
+	rec := Record{Session: "s", Certain: true, Events: []Event{{Text: unread}}}
+	open := Open(Terminal{Address: "t1"}, rec, nil, nil)
+	if len(open) != 1 || open[0].Title != "A. Where does the config live?" || !strings.Contains(open[0].Why, "Reply like A1 B1") ||
+		!strings.Contains(open[0].Why, "Two things block") || len(open[0].Options) != 0 {
+		t.Errorf("unreadable marked message: %+v", open)
 	}
-	oneLine := Open(Terminal{Address: "t1"}, Record{Session: "s", Certain: true, Events: []Event{{Text: "**Needs you**\n**A. Which colour?** 1. Red 2. Blue"}}}, false, nil)
+	oneLine := Open(Terminal{Address: "t1"}, Record{Session: "s", Certain: true, Events: []Event{{Text: "**Needs you**\n**A. Which colour?** 1. Red 2. Blue"}}}, nil, nil)
 	if len(oneLine) != 1 || oneLine[0].Title != "A. Which colour? 1. Red 2. Blue" {
 		t.Errorf("a title is shown without its bold marks: %+v", oneLine)
 	}
-	open := Open(Terminal{Address: "t1"}, Record{Session: "s", Certain: true, Events: []Event{{Text: readable}}}, false, nil)
+	open = Open(Terminal{Address: "t1"}, Record{Session: "s", Certain: true, Events: []Event{{Text: readable}}}, nil, nil)
 	if len(open) != 1 || open[0].Title != "Keep the rules?" || len(open[0].Options) != 1 {
 		t.Errorf("a block that reads: %+v", open)
 	}

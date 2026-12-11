@@ -19,7 +19,6 @@
 //
 //	source = "pc.laptop"                      # the name its lists go under: pc.<computer> or pod.<id>
 //	state_dir = "/var/lib/needs-you"          # locks and what was typed; the user's cache folder when left out
-//	persistent_label = "role=pm"              # terminals with this label keep their questions until settled
 //
 //	[broker]
 //	url = "nats://100.64.0.1:4222"
@@ -31,7 +30,8 @@
 //
 // `sync` reads every live session of `hc` (Claude Code, OpenCode, PI), sends this source's whole list when it changed,
 // types waiting answers into the sessions that asked, and prints the merged list as JSON. `watch` runs sync every 10
-// seconds in the background. `list` reads the merged list only. `answer` sends the owner's answer to one question.
+// seconds in the background. `list` reads the merged list only. `answer` sends the owner's answer to one question, named
+// by its session and key, or with `--dismiss` clears it without typing anything.
 //
 // On a pod the work user never holds the pod's login: the guard runs `cistore needs-you -- needs-you sync --bus-stdio ...`
 // as root, and `sync` writes each request as a line on its output and reads the reply from its input (package relay), so
@@ -76,7 +76,7 @@ const usage = `usage: needs-you serve --config F [--credentials F]
        needs-you sync --config F [--only TERMINAL,...]
        needs-you watch --config F [--only TERMINAL,...] [--foreground]
        needs-you list --config F
-       needs-you answer --config F --source S --session S --title T --rev R --text TEXT|-
+       needs-you answer --config F --source S --session S --key K --rev R (--text TEXT|- | --dismiss)
        needs-you --version`
 
 const (

@@ -94,12 +94,12 @@ func cutText(s string, max int) (string, bool) {
 // dropped for being long. cut says whether any text was cut.
 func (s *Service) prepare(q Question) (out Question, cut bool, err error) {
 	switch {
-	case strings.TrimSpace(q.Title) == "" || strings.TrimSpace(q.Session) == "":
-		return q, false, errors.New("a question needs a session and a title")
+	case strings.TrimSpace(q.Title) == "" || strings.TrimSpace(q.Session) == "" || strings.TrimSpace(q.AgentKey) == "":
+		return q, false, errors.New("a question needs a session, a key and a title")
 	case !slices.Contains([]string{GroupNow, GroupLater, GroupWhenever}, q.Group):
-		return q, false, fmt.Errorf("question %q: the group is now, later or whenever", q.Title)
+		return q, false, fmt.Errorf("question %q: the group is now, later or whenever", q.AgentKey)
 	case !slices.Contains([]string{QuestionKind, KindGoToTab, KindPR}, q.Kind):
-		return q, false, fmt.Errorf("question %q: the kind is question, go-to-tab or pr", q.Title)
+		return q, false, fmt.Errorf("question %q: the kind is question, go-to-tab or pr", q.AgentKey)
 	}
 	var c bool
 	cutField := func(s *string, max int) {
@@ -115,8 +115,8 @@ func (s *Service) prepare(q Question) (out Question, cut bool, err error) {
 		cutField(&q.Options[i].Label, titleMax)
 		cutField(&q.Options[i].Detail, s.cfg.ContextMaxChars)
 	}
-	q.Key = digest(q.Session, q.Title)
-	rest, _ := json.Marshal([]any{q.Kind, q.Issue, q.Why, q.Options})
+	q.Key = digest(q.Session, q.AgentKey)
+	rest, _ := json.Marshal([]any{q.Title, q.Kind, q.Issue, q.Why, q.Options})
 	q.Rev = digest(q.Key, string(rest))
 	return q, cut, nil
 }
@@ -260,7 +260,10 @@ func (s *Service) Answer(ctx context.Context, in AnswerIn) Reply {
 	if err := s.sweep(ctx, now); err != nil {
 		return refuse("could not keep the answer: %v", err)
 	}
-	if strings.TrimSpace(in.Text) == "" {
+	switch {
+	case in.Dismiss && in.Text != "":
+		return refuse("a dismissal has no text")
+	case !in.Dismiss && strings.TrimSpace(in.Text) == "":
 		return refuse("the answer is empty")
 	}
 	kind, name, found := strings.Cut(in.Source, ".")
@@ -271,7 +274,7 @@ func (s *Service) Answer(ctx context.Context, in AnswerIn) Reply {
 	if err != nil {
 		return refuse("could not keep the answer: %v", err)
 	}
-	key := digest(in.Session, in.Title)
+	key := digest(in.Session, in.AgentKey)
 	var question *Question
 	for i := range src.Questions {
 		if found && src.Questions[i].Key == key {
@@ -280,16 +283,16 @@ func (s *Service) Answer(ctx context.Context, in AnswerIn) Reply {
 	}
 	switch {
 	case question == nil:
-		return refuse("the question %q is no longer open at %s", in.Title, in.Source)
+		return refuse("the question %q is no longer open at %s", in.AgentKey, in.Source)
 	case question.Rev != in.Rev:
-		return refuse("the question %q has changed; read it again before answering", in.Title)
+		return refuse("the question %q has changed; read it again before answering", in.AgentKey)
 	}
 	answers, err := s.st.answers(ctx)
 	if err != nil {
 		return refuse("could not keep the answer: %v", err)
 	}
-	a := Answer{ID: digest(in.Source, question.Key, question.Rev, in.Text), Source: in.Source, Key: question.Key, Session: question.Session,
-		Title: question.Title, Rev: question.Rev, Text: in.Text, At: now, State: StatePending}
+	a := Answer{ID: digest(in.Source, question.Key, question.Rev, fmt.Sprint(in.Dismiss), in.Text), Source: in.Source, Key: question.Key, Session: question.Session,
+		AgentKey: question.AgentKey, Title: question.Title, Rev: question.Rev, Text: in.Text, Dismiss: in.Dismiss, At: now, State: StatePending}
 	for _, old := range answers {
 		if old.Source != in.Source || old.Key != question.Key {
 			continue
@@ -300,7 +303,7 @@ func (s *Service) Answer(ctx context.Context, in AnswerIn) Reply {
 			r.Answer, r.Duplicate = &old, true
 			return r
 		case old.State == StatePending:
-			return refuse("an answer to %q is waiting to be delivered", in.Title)
+			return refuse("an answer to %q is waiting to be delivered", in.AgentKey)
 		}
 		if err := s.st.delete(ctx, answerPrefix+old.ID); err != nil { // a failed one: this is the retry
 			return refuse("could not keep the answer: %v", err)

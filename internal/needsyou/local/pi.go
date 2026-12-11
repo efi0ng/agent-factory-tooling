@@ -33,7 +33,7 @@ type piLine struct {
 	} `json:"message"`
 }
 
-func (p Pi) Read(_ context.Context, t Terminal, peers []Terminal, _ bool) (Record, error) {
+func (p Pi) Read(_ context.Context, t Terminal, peers []Terminal) (Record, error) {
 	files, _ := filepath.Glob(filepath.Join(p.Dir, "sessions", piFolder(t.Cwd), "*.jsonl"))
 	var newest string
 	var newestMod time.Time
@@ -60,7 +60,7 @@ func (p Pi) Read(_ context.Context, t Terminal, peers []Terminal, _ bool) (Recor
 			switch l.Message.Role {
 			case "user":
 				text := claudeText(l.Message.Content)
-				events = append(events, Event{Prompt: true, Owner: !FromHC(text), At: at, Text: text})
+				events = append(events, Event{Prompt: true, At: at, Text: text})
 			case "assistant":
 				text, _, _, ended := claudeEnd(l.Message.Content)
 				if ended {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
@@ -60,6 +61,7 @@ func (s *Syncer) deliverPhase(ctx context.Context, snap snapshot) {
 			d.Entries[i].Phase = PhaseTyped
 			if s.confirm(ctx, a, true, "") {
 				d.Entries[i].Done = true
+				d.clear(a.Session, a.AgentKey, d.Entries[i].IntentAt)
 			}
 			save()
 		case d.Entries[i].Phase == PhaseTyping:
@@ -97,16 +99,20 @@ func (s *Syncer) seen(snap snapshot, e Delivery) bool {
 }
 
 // type_ types a new answer into the session of the open question it answers, if that session is certain, in scope, and
-// not waiting on a dialog.
+// not waiting on a dialog. A dismissal types nothing: it clears the question, and a question already gone is as good.
 func (s *Syncer) type_(ctx context.Context, snap snapshot, a needsyou.Answer, d *Deliveries, save func()) {
 	i := slices.IndexFunc(snap.questions, func(q needsyou.Question) bool {
-		return q.Session == a.Session && q.Title == a.Title
+		return q.Session == a.Session && q.AgentKey == a.AgentKey
 	})
 	if i < 0 {
-		s.confirm(ctx, a, false, "the question is no longer open in its session")
+		s.confirm(ctx, a, a.Dismiss, "the question is no longer open in its session")
 		return
 	}
 	q := snap.questions[i]
+	if a.Dismiss {
+		s.dismiss(ctx, snap, a, q, d, save)
+		return
+	}
 	switch {
 	case q.Kind == needsyou.KindPR:
 		s.confirm(ctx, a, false, "a pull request is approved on GitHub")
@@ -128,7 +134,7 @@ func (s *Syncer) type_(ctx context.Context, snap snapshot, a needsyou.Answer, d 
 		s.confirm(ctx, a, false, reason(ErrBlocked))
 		return
 	}
-	e := Delivery{ID: a.ID, AnswerAt: a.At, Terminal: t.Address, Session: a.Session, Title: a.Title, Text: a.Text,
+	e := Delivery{ID: a.ID, AnswerAt: a.At, Terminal: t.Address, Session: a.Session, Key: a.AgentKey, Text: a.Text,
 		Phase: PhaseTyping, IntentAt: s.now()}
 	d.Entries = slices.DeleteFunc(d.Entries, func(o Delivery) bool { return o.ID == a.ID })
 	d.Entries = append(d.Entries, e)
@@ -143,4 +149,19 @@ func (s *Syncer) type_(ctx context.Context, snap snapshot, a needsyou.Answer, d 
 	}
 	d.Entries[last].Phase, d.Entries[last].TypedAt = PhaseTyped, s.now()
 	save()
+}
+
+// dismiss clears the open question q without typing: the clearing is kept before the service is told, so a run that
+// stops between finds the answer again and clears it again.
+func (s *Syncer) dismiss(ctx context.Context, snap snapshot, a needsyou.Answer, q needsyou.Question, d *Deliveries, save func()) {
+	if q.Kind == needsyou.KindPR || strings.HasPrefix(q.Session, blockedPrefix) || strings.HasPrefix(q.Title, boxPrefix) {
+		s.confirm(ctx, a, false, "only a question can be dismissed; answer this one in its tab or on GitHub")
+		return
+	}
+	if t, known := snap.terminals[q.Where]; known && !s.inScope(t) {
+		return
+	}
+	d.clear(a.Session, a.AgentKey, s.now())
+	save()
+	s.confirm(ctx, a, true, "")
 }

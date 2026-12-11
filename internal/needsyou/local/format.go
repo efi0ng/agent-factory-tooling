@@ -5,22 +5,24 @@
 package local
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
 )
 
-// Asked is one question read from the format.
+// Asked is one question read from the format. Key is the agent's own, or the one DerivedKey makes when it wrote none.
 type Asked struct {
-	Title, Issue, Why, Later string
-	Options                  []needsyou.Option
+	Key, Title, Why, Later string
+	Options                []needsyou.Option
 }
 
-// Block is what the format at the end of a message holds: its questions, and the titles it says are settled. Marked is
-// true when the message has the `**Needs you**` marker at all, and Lead is the first line after it, stripped of
-// markup: what titles a marked message that holds no question or settled title.
+// Block is what the format of a message holds: its questions, and the keys it says are settled. Marked is true when
+// the message has the `**Needs you**` marker at all, and Lead is the first line after it, stripped of markup: what
+// titles a marked message that holds no question or settled key.
 type Block struct {
 	Questions []Asked
 	Settled   []string
@@ -30,30 +32,40 @@ type Block struct {
 
 var (
 	markerRe  = regexp.MustCompile(`^\s*\*\*\s*Needs you\s*\*\*\s*$`)
-	fieldRe   = regexp.MustCompile(`^\s*\*\*\s*(Question|Issue|Why|Later|Settled)(?:\s+[A-Za-z])?\s*:?\s*\*\*\s*:?\s*(.*)$`)
+	fieldRe   = regexp.MustCompile(`^\s*\*\*\s*(Question|Key|Why|Later|Settled)(?:\s+[A-Za-z])?\s*:?\s*\*\*\s*:?\s*(.*)$`)
 	optionRe  = regexp.MustCompile(`^\s*\d+[.)]\s+(.*)$`)
 	boldRe    = regexp.MustCompile(`^\*\*(.+?)\*\*\s*:?\s*(.*)$`)
 	recommend = regexp.MustCompile(`(?i)\s*\(recommended\)\s*`)
 	ruleRe    = regexp.MustCompile(`^\s*(-{3,}|\*{3,}|_{3,})\s*$`)
 )
 
-// ParseBlock reads the owner-question format from the end of text: from the last `**Needs you**` line outside a code
-// fence. Lettered questions (`**Question A:**`), `**Later:**` and `**Settled:**` are read; an answer's `(recommended)`
-// marks it. ok is false when there is no block or it holds no question or settled title (Marked still says whether the
-// marker was there).
+// ParseBlock reads the owner-question format of a message. The questions are those after the last `**Needs you**`
+// line outside a code fence: lettered questions (`**Question A:**`) with their `**Key:**`, `**Later:**`, and answers,
+// of which `(recommended)` marks one. `**Settled:** <key>` lines count anywhere outside a code fence, with or without
+// the marker. ok is false when the message holds no question and no settled key (Marked still says whether the marker
+// was there).
 func ParseBlock(text string) (b Block, ok bool) {
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	start, fenced := -1, false
+	inFence := make([]bool, len(lines))
 	for i, l := range lines {
-		switch {
-		case strings.HasPrefix(strings.TrimSpace(l), "```"):
+		if strings.HasPrefix(strings.TrimSpace(l), "```") {
 			fenced = !fenced
-		case !fenced && markerRe.MatchString(l):
+			inFence[i] = true
+			continue
+		}
+		inFence[i] = fenced
+		if fenced {
+			continue
+		}
+		if markerRe.MatchString(l) {
 			start = i
+		} else if m := fieldRe.FindStringSubmatch(l); m != nil && m[1] == "Settled" {
+			b.Settled = append(b.Settled, keyList(m[2])...)
 		}
 	}
 	if start < 0 {
-		return Block{}, false
+		return b, len(b.Settled) > 0
 	}
 	b.Marked = true
 	var cur *Asked
@@ -64,7 +76,8 @@ func ParseBlock(text string) (b Block, ok bool) {
 		}
 		cur, inWhy = nil, false
 	}
-	for _, l := range lines[start+1:] {
+	for i := start + 1; i < len(lines); i++ {
+		l := lines[i]
 		if b.Lead == "" && !ruleRe.MatchString(l) {
 			b.Lead = strings.TrimSpace(strings.Trim(strings.ReplaceAll(strings.TrimSpace(l), "**", ""), "*_#> "))
 		}
@@ -78,17 +91,14 @@ func ParseBlock(text string) (b Block, ok bool) {
 			case "Question":
 				flush()
 				cur = &Asked{Title: v}
-			case "Settled":
-				if v != "" {
-					b.Settled = append(b.Settled, v)
-				}
-			case "Issue", "Why", "Later":
+			case "Settled": // read above
+			case "Why", "Later", "Key":
 				if cur == nil {
 					continue
 				}
 				switch m[1] {
-				case "Issue":
-					cur.Issue = v
+				case "Key":
+					cur.Key = strings.Trim(v, "` ")
 				case "Why":
 					cur.Why, inWhy = v, true
 				case "Later":
@@ -108,12 +118,76 @@ func ParseBlock(text string) (b Block, ok bool) {
 		}
 	}
 	flush()
+	uniqueKeys(b.Questions)
 	return b, len(b.Questions) > 0 || len(b.Settled) > 0
 }
 
+// keyList is the keys a `**Settled:**` line names: separated by spaces or commas, with or without backticks.
+func keyList(v string) []string {
+	var keys []string
+	for _, k := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+		if k = strings.Trim(k, "`"); k != "" {
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
+// uniqueKeys gives each question its key, derived when the agent wrote none; a key a message uses again gets -2, -3, so
+// two questions never become one line and the clash shows.
+func uniqueKeys(qs []Asked) {
+	used := map[string]int{}
+	for i := range qs {
+		if qs[i].Key == "" {
+			qs[i].Key = DerivedKey(qs[i].Title)
+		}
+		used[qs[i].Key]++
+		if n := used[qs[i].Key]; n > 1 {
+			qs[i].Key += fmt.Sprintf("-%d", n)
+		}
+	}
+}
+
+// IssueOf is the issue a key starts with (`VRL-989` of `VRL-989-rules`), or "" when it starts with none.
+func IssueOf(key string) string {
+	if loc := issueRe.FindStringIndex(key); loc != nil && loc[0] == 0 {
+		return key[:loc[1]]
+	}
+	return ""
+}
+
+// DerivedKey is the key of a question its agent gave none: the issue the title names, else Q, then the first and last
+// words of the title, each cut to 5 lowercase letters (`Q-keep-rules`; `VRL-989-keep-rules` when the title says
+// VRL-989). A word with no letter is skipped; one word gives one part.
+func DerivedKey(title string) string {
+	parts := []string{"Q"}
+	if id := issueRe.FindString(title); id != "" {
+		parts[0] = id
+	}
+	var words []string
+	for _, f := range strings.Fields(title) {
+		w := []rune(strings.ToLower(strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) {
+				return r
+			}
+			return -1
+		}, f)))
+		if len(w) > 0 {
+			words = append(words, string(w[:min(len(w), 5)]))
+		}
+	}
+	if n := len(words); n > 0 {
+		parts = append(parts, words[0])
+		if n > 1 {
+			parts = append(parts, words[n-1])
+		}
+	}
+	return strings.Join(parts, "-")
+}
+
 // MarkedMessage is the one line for a message that has the `**Needs you**` marker but holds no question or settled
-// title that ParseBlock can read: the first line after the marker is the title (it is the same on every run, so the
-// line is not sent again and an answer still matches it) and the message, cut at its front, the context.
+// key that ParseBlock can read: the first line after the marker is the title (it is the same on every run, so the line
+// is not sent again) and the message, cut at its front, the context.
 func MarkedMessage(text string, b Block) (title, context string) {
 	title = cutFront(b.Lead, 160)
 	if title == "" {

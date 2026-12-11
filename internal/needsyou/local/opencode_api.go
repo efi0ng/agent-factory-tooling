@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-// apiPage is how many messages one call of the API returns at most (its own ceiling is 200); a persistent session's
-// whole record is read up to apiPages of them.
+// apiPage is how many messages one call of the API returns at most (its own ceiling is 200); a session's record is read
+// up to apiPages of them, so a question asked earlier than the last 2000 messages is lost.
 const (
 	apiPage  = 200
 	apiPages = 10
@@ -51,7 +51,7 @@ type apiMessage struct {
 // readAPI reads OpenCode 2.x through its background service: `opencode api` starts the service when none runs, so the
 // service is asked about first, with `service status` (a URL when it runs, "stopped" when not). Three short programs a
 // read (about 0.2 s each), of which only the last grows with the record, and none without an OpenCode terminal.
-func (o *OpenCode) readAPI(ctx context.Context, t Terminal, peers []Terminal, all bool) (Record, error) {
+func (o *OpenCode) readAPI(ctx context.Context, t Terminal, peers []Terminal) (Record, error) {
 	status, err := o.run(ctx, "service", "status")
 	if err != nil {
 		return Record{}, err
@@ -74,10 +74,7 @@ func (o *OpenCode) readAPI(ctx context.Context, t Terminal, peers []Terminal, al
 	if latest == nil {
 		return Record{}, errNoSession
 	}
-	limit, pages := recentWindow, 1
-	if all {
-		limit, pages = apiPage, apiPages
-	}
+	limit, pages := apiPage, apiPages
 	var newestFirst []apiMessage
 	for cursor := ""; pages > 0; pages-- {
 		args := []string{"sessionID=" + latest.ID, fmt.Sprint("limit=", limit), "order=desc"}
@@ -128,7 +125,7 @@ func apiEvent(m apiMessage) (Event, bool) {
 	at := time.UnixMilli(m.Time.Created)
 	switch m.Type {
 	case "user":
-		return Event{Prompt: true, Owner: m.Text != "" && !FromHC(m.Text), At: at, Text: m.Text}, true
+		return Event{Prompt: true, At: at, Text: m.Text}, true
 	case "assistant":
 		e := Event{At: at}
 		for _, b := range m.Content {

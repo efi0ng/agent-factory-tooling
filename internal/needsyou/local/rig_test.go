@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
 )
@@ -141,9 +142,23 @@ func (b *fakeBus) List(context.Context) ([]needsyou.SourceView, error) {
 	return append([]needsyou.SourceView{mine}, b.others...), nil
 }
 
-// answer is the owner's answer to the open question of b's source with this title.
+// answer is the owner's answer to the open question of b's source that format(title) asks.
 func (b *fakeBus) answer(id, session, title, text string) needsyou.Answer {
-	a := needsyou.Answer{ID: id, Source: b.source, Session: session, Title: title, Text: text, At: t0, State: needsyou.StatePending}
+	return b.answerKey(id, session, slug(title), text)
+}
+
+// dismiss is the owner's dismissal of the open question under key.
+func (b *fakeBus) dismiss(id, session, key string) needsyou.Answer {
+	a := b.answerKey(id, session, key, "")
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.answers[len(b.answers)-1].Dismiss = true
+	a.Dismiss = true
+	return a
+}
+
+func (b *fakeBus) answerKey(id, session, key, text string) needsyou.Answer {
+	a := needsyou.Answer{ID: id, Source: b.source, Session: session, AgentKey: key, Title: key, Text: text, At: t0, State: needsyou.StatePending}
 	b.mu.Lock()
 	b.answers = append(b.answers, a)
 	b.mu.Unlock()
@@ -235,9 +250,15 @@ func write(t *testing.T, path, text string) {
 	}
 }
 
-const ask = "Working on it.\n\n---\n**Needs you**\n\n**Question:** %s\n**Issue:** ABC-1\n**Why:** because\n1. **Yes (recommended):** do it\n2. **No:** do not\n\n---"
+const ask = "Working on it.\n\n---\n**Needs you**\n\n**Question:** %s\n**Key:** %s\n**Why:** because\n1. **Yes (recommended):** do it\n2. **No:** do not\n\n---"
 
-func format(title string) string { return fmt.Sprintf(ask, title) }
+// format is a message that asks title under the key slug(title).
+func format(title string) string { return fmt.Sprintf(ask, title, slug(title)) }
+
+// slug is title as a key: lowercase words joined by dashes.
+func slug(title string) string {
+	return strings.Trim(strings.Join(strings.FieldsFunc(strings.ToLower(title), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }), "-"), "-")
+}
 
 // rig wires a Syncer to the fakes with a state folder of its own.
 type rig struct {

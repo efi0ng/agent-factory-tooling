@@ -21,7 +21,7 @@ import (
 )
 
 func podQuestion(title string) needsyou.Question {
-	return needsyou.Question{Session: "s1", Title: title, Group: needsyou.GroupNow, Kind: needsyou.QuestionKind, AskedAt: time.Now()}
+	return needsyou.Question{Session: "s1", AgentKey: title, Title: title, Group: needsyou.GroupNow, Kind: needsyou.QuestionKind, AskedAt: time.Now()}
 }
 
 // Claim 1 and the Done when's refusals: a pod's job token reaches its own list and its own answers and nothing of the
@@ -68,7 +68,7 @@ func TestAPodTokenReachesItsOwnListAndAnswersOnly(t *testing.T) {
 		t.Fatalf("the merged list: %+v %v", sources, err)
 	}
 	q := sources[0].Questions[0]
-	if _, err := ownerClient.Answer(ctx, needsyou.AnswerIn{Source: "pod.j1", Session: q.Session, Title: q.Title, Rev: q.Rev, Text: "yes"}); err != nil {
+	if _, err := ownerClient.Answer(ctx, needsyou.AnswerIn{Source: "pod.j1", Session: q.Session, AgentKey: q.AgentKey, Rev: q.Rev, Text: "yes"}); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := pod2.Collect(ctx); err != nil || len(got) != 0 {
@@ -156,7 +156,7 @@ func TestAPodsNeedsYouRequestsGoThroughItsSessionWhichTakesThemFromRootOnly(t *t
 		t.Fatalf("the owner's list: %+v %v", sources, err)
 	}
 	q := sources[0].Questions[0]
-	if _, err := ownerClient.Answer(ctx, needsyou.AnswerIn{Source: "pod.podj", Session: q.Session, Title: q.Title, Rev: q.Rev, Text: "yes"}); err != nil {
+	if _, err := ownerClient.Answer(ctx, needsyou.AnswerIn{Source: "pod.podj", Session: q.Session, AgentKey: q.AgentKey, Rev: q.Rev, Text: "yes"}); err != nil {
 		t.Fatal(err)
 	}
 	answers, err := pod.Collect(ctx)
@@ -223,7 +223,7 @@ func TestTheNeedsYouCommandAnswersTheLinesOfItsChildAndFailsWhenTheServiceAnswer
 	a.errs = errs
 	// the child writes one collect request, reads the reply and prints it on its error output
 	script := `printf '%s
-' '{"subject":"needsyou.pod.podj.collect","data":{"v":1}}'; read -r reply; echo "reply=$reply" >&2`
+' '{"subject":"needsyou.pod.podj.collect","data":{"v":2}}'; read -r reply; echo "reply=$reply" >&2`
 	if code := a.run([]string{"needs-you", "--", "sh", "-c", script}); code != 0 || !strings.Contains(errs.String(), `"ok":true`) {
 		t.Fatalf("exit %d: %s", code, errs.String())
 	}

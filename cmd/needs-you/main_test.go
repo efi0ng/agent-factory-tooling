@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -59,7 +60,7 @@ func TestAListAnAnswerAndItsDeliveryGoRoundAndSurviveARestartOfServe(t *testing.
 		return func() int { stop(); return <-code }
 	}
 	end := serving()
-	asked := needsyou.Question{Session: "s1", Title: "Keep the rules?", Group: needsyou.GroupNow, Kind: needsyou.QuestionKind, AskedAt: time.Now()}
+	asked := needsyou.Question{Session: "s1", AgentKey: "keep-rules", Title: "Keep the rules?", Group: needsyou.GroupNow, Kind: needsyou.QuestionKind, AskedAt: time.Now()}
 	if _, err := pc.Put(ctx, []needsyou.Question{asked}); err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +69,7 @@ func TestAListAnAnswerAndItsDeliveryGoRoundAndSurviveARestartOfServe(t *testing.
 		t.Fatalf("list: %+v %v", sources, err)
 	}
 	q := sources[0].Questions[0]
-	if _, err := ownerClient.Answer(ctx, needsyou.AnswerIn{Source: "pc.laptop", Session: q.Session, Title: q.Title, Rev: q.Rev, Text: "1"}); err != nil {
+	if _, err := ownerClient.Answer(ctx, needsyou.AnswerIn{Source: "pc.laptop", Session: q.Session, AgentKey: q.AgentKey, Rev: q.Rev, Text: "1"}); err != nil {
 		t.Fatal(err)
 	}
 	if code := end(); code != 0 {
@@ -84,6 +85,39 @@ func TestAListAnAnswerAndItsDeliveryGoRoundAndSurviveARestartOfServe(t *testing.
 	}
 	if left, _ := pc.Collect(ctx); len(left) != 0 {
 		t.Errorf("a delivered answer is still there: %+v", left)
+	}
+	// The command line answers and dismisses a question by its key: the source collects a text and a dismissal.
+	computerFile := filepath.Join(dir, "computer.toml")
+	computer := fmt.Sprintf("source = \"pc.laptop\"\nstate_dir = %q\n[broker]\nurl = %q\ncredentials_file = %q\n",
+		filepath.ToSlash(filepath.Join(dir, "state")), srv.ClientURL(), filepath.ToSlash(filepath.Join(dir, brokerconf.OwnerCred)))
+	if err := os.WriteFile(computerFile, []byte(computer), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	two := []needsyou.Question{{Session: "s1", AgentKey: "k1", Title: "One?"}, {Session: "s1", AgentKey: "k2", Title: "Two?"}}
+	for i := range two {
+		two[i].Group, two[i].Kind, two[i].AskedAt = needsyou.GroupNow, needsyou.QuestionKind, time.Now()
+	}
+	if _, err := pc.Put(ctx, two); err != nil {
+		t.Fatal(err)
+	}
+	sources, _ = ownerClient.List(ctx)
+	revs := map[string]string{}
+	for _, q := range sources[0].Questions {
+		revs[q.AgentKey] = q.Rev
+	}
+	base := []string{"answer", "--config", computerFile, "--source", "pc.laptop", "--session", "s1"}
+	var out, cliErrs bytes.Buffer
+	for _, extra := range [][]string{{"--key", "k1", "--rev", revs["k1"], "--text", "yes"}, {"--key", "k2", "--rev", revs["k2"], "--dismiss"}} {
+		if code := run(append(slices.Clone(base), extra...), &out, &cliErrs); code != 0 {
+			t.Fatalf("answer %v: %d %s %s", extra, code, out.String(), cliErrs.String())
+		}
+	}
+	if code := run(append(slices.Clone(base), "--key", "k1", "--rev", revs["k1"]), &out, &cliErrs); code != exitUsage {
+		t.Errorf("an answer with neither text nor --dismiss exited %d", code)
+	}
+	got, err = pc.Collect(ctx)
+	if err != nil || len(got) != 2 || got[0].AgentKey != "k1" || got[0].Dismiss || got[0].Text != "yes" || got[1].AgentKey != "k2" || !got[1].Dismiss || got[1].Text != "" {
+		t.Errorf("the answer and the dismissal as the source collects them: %+v %v", got, err)
 	}
 	if code := end(); code != 0 {
 		t.Errorf("serve ended with %d", code)

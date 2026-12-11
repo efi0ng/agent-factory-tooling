@@ -16,24 +16,24 @@ const boxPrefix = "Question box: "
 
 // Open is what one session waits on the owner for, worked out from its record.
 //
-// The questions are the format at the end of the agent's last message; failing that a last message that ends in a
-// question (a plain line); a message with the marker whose questions cannot be read is one plain line too, with the
-// message as context (a marker block that also holds readable questions lists only those). A prompt the owner typed in the tab clears all of them (the agent asks again if it still
-// needs one); an answer this program typed clears its own question only, however the session records it. A persistent
-// session (a long-running manager's) keeps what it asked until `Settled:` or an answer clears it, one question at a time, and an owner's
-// prompt clears nothing; it reads no plain lines, but does list a marked message it cannot read.
-func Open(t Terminal, rec Record, persistent bool, deliveries []Delivery) []needsyou.Question {
+// The questions are the format in the agent's messages. A question has its key and stays until an answer, a dismissal
+// or the agent's `Settled: <key>` clears it, however many prompts the owner types and messages the agent sends; asked
+// again under its key it keeps its place and its first time. A last-message line the agent gave no key (a plain line
+// that ends in a question mark, or a marked message whose questions cannot be read) lasts until the agent's next
+// message. An answer this program typed clears its own question however the session records it; one it typed or
+// dismissed long ago is in cleared, which holds a question asked no later than the clearing.
+func Open(t Terminal, rec Record, deliveries []Delivery, cleared []Clearing) []needsyou.Question {
 	own := ownEntries(rec, deliveries)
 	var open []needsyou.Question
+	lasting := map[string]bool{} // keys of the lines that go at the agent's next message
 	for i, e := range rec.Events {
 		switch {
 		case !e.Prompt:
-			if !persistent {
-				open = nil
-			}
+			open = slices.DeleteFunc(open, func(q needsyou.Question) bool { return lasting[q.AgentKey] })
+			clear(lasting)
 			block, isBlock := ParseBlock(e.Text)
-			for _, title := range block.Settled {
-				open = slices.DeleteFunc(open, func(q needsyou.Question) bool { return q.Title == title })
+			for _, key := range block.Settled {
+				open = slices.DeleteFunc(open, func(q needsyou.Question) bool { return q.AgentKey == key })
 			}
 			var asked []needsyou.Question
 			switch {
@@ -41,22 +41,25 @@ func Open(t Terminal, rec Record, persistent bool, deliveries []Delivery) []need
 				for _, a := range block.Questions {
 					asked = append(asked, fromAsked(t, rec, a, e.At))
 				}
-			case block.Marked && len(block.Settled) == 0:
-				// The marker is a deliberate ask, so it shows even where plain lines do not (a persistent session).
+			case block.Marked:
+				// The marker is a deliberate ask, so it shows even where no question can be read.
 				title, ctx := MarkedMessage(e.Text, block)
-				asked = append(asked, needsyou.Question{Session: rec.Session, Title: title, Why: ctx, Group: needsyou.GroupNow,
-					AskedAt: e.At, Where: t.Address, Kind: needsyou.QuestionKind})
-			case !persistent:
+				asked = append(asked, lastLine(t, rec, title, ctx, e.At))
+				lasting[asked[0].AgentKey] = true
+			default:
 				if title, ctx, ok := PlainQuestion(e.Text); ok {
-					asked = append(asked, needsyou.Question{Session: rec.Session, Title: title, Why: ctx, Group: needsyou.GroupNow,
-						AskedAt: e.At, Where: t.Address, Kind: needsyou.QuestionKind})
+					asked = append(asked, lastLine(t, rec, title, ctx, e.At))
+					lasting[asked[0].AgentKey] = true
 				}
 			}
 			for _, q := range asked {
+				if slices.ContainsFunc(cleared, func(c Clearing) bool { return c.Session == rec.Session && c.Key == q.AgentKey && !e.At.After(c.At) }) {
+					continue
+				}
 				if !rec.Certain {
 					q.Kind, q.Why = needsyou.KindGoToTab, strings.TrimSpace("Answer in its tab: another session shares its folder. "+q.Why)
 				}
-				if j := slices.IndexFunc(open, func(o needsyou.Question) bool { return o.Title == q.Title }); j >= 0 {
+				if j := slices.IndexFunc(open, func(o needsyou.Question) bool { return o.AgentKey == q.AgentKey }); j >= 0 {
 					q.AskedAt = open[j].AskedAt
 					open[j] = q
 				} else {
@@ -64,18 +67,24 @@ func Open(t Terminal, rec Record, persistent bool, deliveries []Delivery) []need
 				}
 			}
 		case own[i] != nil:
-			open = slices.DeleteFunc(open, func(q needsyou.Question) bool { return q.Title == own[i].Title })
-		case e.Owner && !persistent:
-			open = nil
+			open = slices.DeleteFunc(open, func(q needsyou.Question) bool { return q.AgentKey == own[i].Key })
 		}
 	}
 	if n := len(rec.Events); n > 0 && !rec.Events[n-1].Prompt && rec.Events[n-1].Box != "" {
 		// The session ends in a question box: a line that only goes to the tab. It stands in for the line made from the
 		// terminal's blocked status (see work), so the line's title does not change as the status does.
-		open = append(open, needsyou.Question{Session: rec.Session, Title: boxPrefix + rec.Events[n-1].Box,
+		title := boxPrefix + rec.Events[n-1].Box
+		open = append(open, needsyou.Question{Session: rec.Session, AgentKey: title, Title: title,
 			Why: "It waits in its tab; only you can answer there.", Group: needsyou.GroupNow, AskedAt: rec.Events[n-1].At, Where: t.Address, Kind: needsyou.KindGoToTab})
 	}
 	return open
+}
+
+// lastLine is the line for a last message without the format's questions: its key comes from its title.
+func lastLine(t Terminal, rec Record, title, ctx string, at time.Time) needsyou.Question {
+	key := DerivedKey(title)
+	return needsyou.Question{Session: rec.Session, AgentKey: key, Issue: IssueOf(key), Title: title, Why: ctx, Group: needsyou.GroupNow,
+		AskedAt: at, Where: t.Address, Kind: needsyou.QuestionKind}
 }
 
 // ownEntries matches, in order, each prompt of the record that this program typed with the delivery that typed it: the
@@ -100,7 +109,7 @@ func ownEntries(rec Record, deliveries []Delivery) map[int]*Delivery {
 }
 
 func fromAsked(t Terminal, rec Record, a Asked, at time.Time) needsyou.Question {
-	q := needsyou.Question{Session: rec.Session, Title: a.Title, Issue: a.Issue, Why: a.Why, Options: a.Options,
+	q := needsyou.Question{Session: rec.Session, AgentKey: a.Key, Title: a.Title, Issue: IssueOf(a.Key), Why: a.Why, Options: a.Options,
 		Group: needsyou.GroupNow, AskedAt: at, Where: t.Address, Kind: needsyou.QuestionKind}
 	if a.Later != "" {
 		q.Group, q.Why = needsyou.GroupLater, strings.TrimSpace("Later: "+a.Later+". "+a.Why)
@@ -118,6 +127,6 @@ func Blocked(t Terminal) needsyou.Question {
 	if t.StatusKind != "" {
 		title = strings.ToUpper(t.StatusKind[:1]) + t.StatusKind[1:] + ": " + what
 	}
-	return needsyou.Question{Session: blockedPrefix + t.Address, Title: title, Why: "It waits in its tab; only you can answer there.",
+	return needsyou.Question{Session: blockedPrefix + t.Address, AgentKey: title, Title: title, Why: "It waits in its tab; only you can answer there.",
 		Group: needsyou.GroupNow, AskedAt: t.StatusAt, Where: t.Address, Kind: needsyou.KindGoToTab}
 }

@@ -23,7 +23,6 @@ type claudeLine struct {
 	Operation string                `json:"operation"`
 	Timestamp string                `json:"timestamp"`
 	Sidechain bool                  `json:"isSidechain"`
-	PromptSrc string                `json:"promptSource"`
 	RowSource string                `json:"rowSource"`
 	Origin    struct{ Kind string } `json:"origin"`
 	Message   struct {
@@ -45,11 +44,7 @@ type claudeBlock struct {
 	} `json:"input"`
 }
 
-// Prompt kinds Claude Code records as a person's own: typed, queued while it worked, an accepted suggestion, pasted or
-// spoken. "sdk" and every other origin (task-notification, peer, system, ...) are not.
-var claudeOwn = map[string]bool{"typed": true, "queued": true, "suggestion_accepted": true, "pasted": true, "voice": true}
-
-func (c Claude) Read(_ context.Context, t Terminal, _ []Terminal, _ bool) (Record, error) {
+func (c Claude) Read(_ context.Context, t Terminal, _ []Terminal) (Record, error) {
 	if t.PID == 0 {
 		return Record{}, errors.New("hc names no process for the terminal")
 	}
@@ -108,8 +103,7 @@ func claudeEvents() lineReader {
 					return
 				}
 				text := claudeText(l.Message.Content)
-				owner := l.Origin.Kind == "human" && claudeOwn[l.PromptSrc] && !FromHC(text)
-				events = append(events, Event{Prompt: true, Owner: owner, At: at, Text: text})
+				events = append(events, Event{Prompt: true, At: at, Text: text})
 				lastID = ""
 			}
 		},

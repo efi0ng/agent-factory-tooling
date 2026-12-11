@@ -20,7 +20,7 @@ func TestTwoComputersOnOneLoginKeepTheirOwnListsAndAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A body that names another source is not believed: the list lands under the subject's source.
-	forged := `{"v":1,"source":"pod.run-1","name":"desktop","questions":[{"session":"s2","title":"Forged","group":"now","kind":"question"}]}`
+	forged := `{"v":2,"source":"pod.run-1","name":"desktop","questions":[{"session":"s2","agent_key":"forged","title":"Forged","group":"now","kind":"question"}]}`
 	msg, err := r.owner.Request(needsyou.Subject("pc", "laptop", needsyou.OpPut), []byte(forged), 5*time.Second)
 	if err != nil || !strings.Contains(string(msg.Data), `"ok":true`) {
 		t.Fatalf("put: %s %v", msg.Data, err)
@@ -95,11 +95,11 @@ func TestAnAnswerToAClearedOrChangedQuestionIsRefused(t *testing.T) {
 	if _, err := pc.Put(ctx(t), []needsyou.Question{changed}); err != nil { // "Other?" cleared, the first one changed
 		t.Fatal(err)
 	}
-	answer := needsyou.AnswerIn{Source: "pc.laptop", Session: "s1", Title: "Keep the rules?", Rev: stale.Rev, Text: "1"}
+	answer := needsyou.AnswerIn{Source: "pc.laptop", Session: "s1", AgentKey: "Keep the rules?", Rev: stale.Rev, Text: "1"}
 	if _, err := r.ownerClient().Answer(ctx(t), answer); err == nil || !strings.Contains(err.Error(), "changed") {
 		t.Errorf("an answer to the question as it was: %v", err)
 	}
-	answer.Title, answer.Rev = "Other?", ""
+	answer.AgentKey, answer.Rev = "Other?", ""
 	if _, err := r.ownerClient().Answer(ctx(t), answer); err == nil || !strings.Contains(err.Error(), "no longer open") {
 		t.Errorf("an answer to a cleared question: %v", err)
 	}
@@ -198,7 +198,7 @@ func TestASilentOrRestartedSourceStaysListedAndAnAnswerSurvivesARestart(t *testi
 // text 12 hours, shown as failed.
 func TestAPodListGoesAfter12HoursAndAnUndeliveredAnswerKeepsItsTextFor12(t *testing.T) {
 	r := newRig(t)
-	if reply := r.svc.Put(ctx(t), "pod.run-1", needsyou.PutIn{V: 1, Questions: []needsyou.Question{question("s1", "Keep the rules?", "why")}}); !reply.OK {
+	if reply := r.svc.Put(ctx(t), "pod.run-1", needsyou.PutIn{V: needsyou.ProtocolVersion, Questions: []needsyou.Question{question("s1", "Keep the rules?", "why")}}); !reply.OK {
 		t.Fatal(reply.Error)
 	}
 	if _, err := r.computer("laptop").Put(ctx(t), []needsyou.Question{question("s1", "Keep the rules?", "why")}); err != nil {
@@ -265,5 +265,83 @@ func TestATooLongContextIsCutAndTheQuestionKept(t *testing.T) {
 	sources, _ = r.ownerClient().List(ctx(t))
 	if got := titles(find(t, sources, "pc.laptop")); got != strings.Repeat("T", 197)+"..." {
 		t.Errorf("the refused list replaced the last one: %q", got)
+	}
+}
+
+// Claim 1: a key two sessions use stays two questions, and an answer reaches only the session it names.
+func TestTwoSessionsWithOneKeyAreTwoQuestionsAndAnAnswerReachesOnlyItsSession(t *testing.T) {
+	r := newRig(t)
+	pc := r.computer("laptop")
+	a, b := question("sess-a", "Keep it?", "why"), question("sess-b", "Keep it?", "why")
+	a.AgentKey, b.AgentKey = "VRL-1-keep", "VRL-1-keep"
+	if _, err := pc.Put(ctx(t), []needsyou.Question{a, b}); err != nil {
+		t.Fatal(err)
+	}
+	sources, _ := r.ownerClient().List(ctx(t))
+	asked := find(t, sources, "pc.laptop").Questions
+	if len(asked) != 2 || asked[0].Key == asked[1].Key {
+		t.Fatalf("two sessions, one key: %+v", asked)
+	}
+	if _, err := r.ownerClient().Answer(ctx(t), needsyou.AnswerIn{Source: "pc.laptop", Session: "sess-b", AgentKey: "VRL-1-keep", Rev: asked[1].Rev, Text: "yes"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := pc.Collect(ctx(t)); len(got) != 1 || got[0].Session != "sess-b" || got[0].AgentKey != "VRL-1-keep" {
+		t.Errorf("the answer: %+v", got)
+	}
+}
+
+// Done when: a reworded title under one key is the same line with a new revision, and an answer sent before the
+// reword is never collected, so never typed.
+func TestARewordedQuestionKeepsItsLineButNotAnOlderAnswer(t *testing.T) {
+	r := newRig(t)
+	pc := r.computer("laptop")
+	q := question("s1", "Keep it?", "why")
+	q.AgentKey = "VRL-1-keep"
+	if _, err := pc.Put(ctx(t), []needsyou.Question{q}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.answerTo("pc.laptop", "Keep it?", "yes"); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := r.ownerClient().List(ctx(t))
+	q.Title = "Keep it for now?"
+	if _, err := pc.Put(ctx(t), []needsyou.Question{q}); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := r.ownerClient().List(ctx(t))
+	was, now := find(t, before, "pc.laptop").Questions, find(t, after, "pc.laptop").Questions
+	if len(now) != 1 || now[0].Key != was[0].Key || now[0].Rev == was[0].Rev {
+		t.Errorf("a reworded question: key %v, revision %v", now[0].Key == was[0].Key, now[0].Rev != was[0].Rev)
+	}
+	if got, _ := pc.Collect(ctx(t)); len(got) != 0 {
+		t.Errorf("an answer to the old wording was collected: %+v", got)
+	}
+}
+
+// Claim 10: a dismissal is an answer with no text and no typing; an empty answer that is not a dismissal, and a
+// dismissal with text, are refused.
+func TestADismissalIsAnAnswerWithNoText(t *testing.T) {
+	r := newRig(t)
+	pc := r.computer("laptop")
+	if _, err := pc.Put(ctx(t), []needsyou.Question{question("s1", "Keep it?", "why")}); err != nil {
+		t.Fatal(err)
+	}
+	sources, _ := r.ownerClient().List(ctx(t))
+	rev := find(t, sources, "pc.laptop").Questions[0].Rev
+	in := needsyou.AnswerIn{Source: "pc.laptop", Session: "s1", AgentKey: "Keep it?", Rev: rev}
+	if _, err := r.ownerClient().Answer(ctx(t), in); err == nil || !strings.Contains(err.Error(), "empty") {
+		t.Errorf("an empty answer that is not a dismissal: %v", err)
+	}
+	withText := in
+	withText.Dismiss, withText.Text = true, "no thanks"
+	if _, err := r.ownerClient().Answer(ctx(t), withText); err == nil {
+		t.Error("a dismissal with text was taken")
+	}
+	in.Dismiss = true
+	if _, err := r.ownerClient().Answer(ctx(t), in); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := pc.Collect(ctx(t)); len(got) != 1 || !got[0].Dismiss || got[0].Text != "" {
+		t.Errorf("the dismissal as its source collects it: %+v", got)
 	}
 }

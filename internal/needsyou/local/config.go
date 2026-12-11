@@ -15,11 +15,10 @@ import (
 // Config is a computer's (or pod's) file for sync, watch, list and answer. The service's file (needsyou.Config) is a
 // different one; the broker login is the same kind.
 type Config struct {
-	Source          string          `toml:"source"`           // pc.<computer> or pod.<id>: the name the lists go under
-	StateDir        string          `toml:"state_dir"`        // where the locks and what was typed are kept; the user's cache folder when empty
-	PersistentLabel string          `toml:"persistent_label"` // k=v: terminals with it (a long-running manager's) keep their questions until settled
-	Broker          needsyou.Broker `toml:"broker"`
-	PRs             PRs             `toml:"prs"`
+	Source   string          `toml:"source"`    // pc.<computer> or pod.<id>: the name the lists go under
+	StateDir string          `toml:"state_dir"` // where the locks and what was typed are kept; the user's cache folder when empty
+	Broker   needsyou.Broker `toml:"broker"`
+	PRs      PRs             `toml:"prs"`
 }
 
 // LoadComputerConfig reads the file and refuses unknown keys and a source that is not kind.name.
@@ -35,9 +34,6 @@ func LoadComputerConfig(path string) (Config, error) {
 	kind, name, found := strings.Cut(c.Source, ".")
 	if !found || name == "" || (kind != needsyou.KindPC && kind != needsyou.KindPod) {
 		return Config{}, fmt.Errorf("%s: source is needed, as pc.<computer> or pod.<id>", path)
-	}
-	if c.PersistentLabel != "" && !strings.Contains(c.PersistentLabel, "=") {
-		return Config{}, fmt.Errorf("%s: persistent_label is k=v", path)
 	}
 	if len(c.PRs.Repositories) > 0 && c.PRs.Owner == "" {
 		return Config{}, fmt.Errorf("%s: prs.owner is needed with prs.repositories", path)

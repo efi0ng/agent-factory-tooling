@@ -29,17 +29,16 @@ type Bus interface {
 
 // Syncer is one computer's (or pod's) side of needs-you.
 type Syncer struct {
-	Source          string // pc.<computer> or pod.<id>
-	Store           Store
-	Bus             Bus
-	HC              HC
-	Readers         []Reader
-	Run             Runner // for gh
-	PRs             PRs
-	PersistentLabel string   // k=v: a terminal with this label keeps its questions until they are settled
-	Only            []string // terminal addresses or names; none means every terminal
-	Now             func() time.Time
-	Log             *slog.Logger
+	Source  string // pc.<computer> or pod.<id>
+	Store   Store
+	Bus     Bus
+	HC      HC
+	Readers []Reader
+	Run     Runner // for gh
+	PRs     PRs
+	Only    []string // terminal addresses or names; none means every terminal
+	Now     func() time.Time
+	Log     *slog.Logger
 }
 
 func (s *Syncer) now() time.Time {
@@ -106,11 +105,6 @@ func (s *Syncer) inScope(t Terminal) bool {
 	return len(s.Only) == 0 || slices.Contains(s.Only, t.Address) || (t.Name != "" && slices.Contains(s.Only, t.Name))
 }
 
-func (s *Syncer) persistent(t Terminal) bool {
-	k, v, ok := strings.Cut(s.PersistentLabel, "=")
-	return ok && t.Labels[k] == v
-}
-
 func (s *Syncer) listPhase(ctx context.Context) (Merged, snapshot, error) {
 	listed, err := s.Store.Listed()
 	if err != nil {
@@ -127,7 +121,7 @@ func (s *Syncer) listPhase(ctx context.Context) (Merged, snapshot, error) {
 		s.log().Warn("hc did not answer; the last list is kept", "err", err)
 		questions = listed.Questions
 	} else {
-		questions = s.work(ctx, all, listed.Questions, deliveries.Entries, &snap)
+		questions = s.work(ctx, all, listed.Questions, deliveries, &snap)
 	}
 	lines, err := s.pullRequests(ctx, &listed)
 	if err != nil {
@@ -146,7 +140,7 @@ func (s *Syncer) listPhase(ctx context.Context) (Merged, snapshot, error) {
 
 // work reads each terminal in scope and works out its questions. A session whose record cannot be read keeps the
 // questions it had in the last list; a terminal that has ended loses them.
-func (s *Syncer) work(ctx context.Context, all []Terminal, prev []needsyou.Question, deliveries []Delivery, snap *snapshot) []needsyou.Question {
+func (s *Syncer) work(ctx context.Context, all []Terminal, prev []needsyou.Question, deliveries Deliveries, snap *snapshot) []needsyou.Question {
 	var out []needsyou.Question
 	for _, t := range all {
 		snap.terminals[t.Address] = t
@@ -156,7 +150,7 @@ func (s *Syncer) work(ctx context.Context, all []Terminal, prev []needsyou.Quest
 			continue
 		}
 		reader := s.readerFor(t.Agent)
-		rec, err := reader.Read(ctx, t, all, s.persistent(t))
+		rec, err := reader.Read(ctx, t, all)
 		if err != nil {
 			if t.Blocked() {
 				out = append(out, Blocked(t))
@@ -168,7 +162,7 @@ func (s *Syncer) work(ctx context.Context, all []Terminal, prev []needsyou.Quest
 			continue
 		}
 		snap.records[t.Address] = rec
-		open := Open(t, rec, s.persistent(t), deliveries)
+		open := Open(t, rec, deliveries.Entries, deliveries.Cleared)
 		if t.Blocked() && !slices.ContainsFunc(open, func(q needsyou.Question) bool { return strings.HasPrefix(q.Title, boxPrefix) }) {
 			out = append(out, Blocked(t))
 		}
@@ -197,12 +191,12 @@ func candidates(t Terminal, all []Terminal) string {
 // at says terminal is one of the places where names.
 func at(where, terminal string) bool { return slices.Contains(strings.Split(where, ","), terminal) }
 
-// tidy drops repeats of one question (one session and title) and puts the list in a steady order.
+// tidy drops repeats of one question (one session and key) and puts the list in a steady order.
 func tidy(qs []needsyou.Question) []needsyou.Question {
 	seen := map[string]bool{}
 	var out []needsyou.Question
 	for _, q := range qs {
-		if k := q.Session + "\x00" + q.Title; !seen[k] {
+		if k := q.Session + "\x00" + q.AgentKey; !seen[k] {
 			seen[k] = true
 			out = append(out, q)
 		}
@@ -284,19 +278,19 @@ func offline(last Merged, err error) Merged {
 	return last
 }
 
-// holds says the service's list of source has the same questions (session and title) as ours.
+// holds says the service's list of source has the same questions (session and key) as ours.
 func holds(sources []needsyou.SourceView, source string, ours []needsyou.Question) bool {
 	var theirs []string
 	for _, v := range sources {
 		if v.Source == source {
 			for _, q := range v.Questions {
-				theirs = append(theirs, q.Session+"\x00"+q.Title)
+				theirs = append(theirs, q.Session+"\x00"+q.AgentKey)
 			}
 		}
 	}
 	var mine []string
 	for _, q := range ours {
-		mine = append(mine, q.Session+"\x00"+q.Title)
+		mine = append(mine, q.Session+"\x00"+q.AgentKey)
 	}
 	slices.Sort(theirs)
 	slices.Sort(mine)

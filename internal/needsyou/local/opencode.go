@@ -25,15 +25,15 @@ type OpenCode struct {
 // errNoSession is no session of the terminal yet; it is the same for every version, so the other is not tried.
 var errNoSession = errors.New("no OpenCode session in the terminal's folder yet")
 
-func (o *OpenCode) Read(ctx context.Context, t Terminal, peers []Terminal, all bool) (Record, error) {
-	reads := []func(context.Context, Terminal, []Terminal, bool) (Record, error){o.readDB, o.readAPI} // 2.x refuses `db` at once; 1.x may take `service` for a folder
+func (o *OpenCode) Read(ctx context.Context, t Terminal, peers []Terminal) (Record, error) {
+	reads := []func(context.Context, Terminal, []Terminal) (Record, error){o.readDB, o.readAPI} // 2.x refuses `db` at once; 1.x may take `service` for a folder
 	apiFirst := o.viaAPI.Load()
 	if apiFirst {
 		reads[0], reads[1] = reads[1], reads[0]
 	}
 	var errs []error
 	for i, read := range reads {
-		rec, err := read(ctx, t, peers, all)
+		rec, err := read(ctx, t, peers)
 		if err == nil || errors.Is(err, errNoSession) {
 			o.viaAPI.Store((i == 0) == apiFirst)
 			return rec, err
@@ -61,10 +61,6 @@ func (o *OpenCode) run(ctx context.Context, args ...string) ([]byte, error) {
 
 func (*OpenCode) Agent() string { return "opencode" }
 
-// recentWindow is how many of the latest messages a record read takes when the session is not a persistent one: a
-// question that is still the last message has only prompts after it.
-const recentWindow = 60
-
 func (o *OpenCode) query(ctx context.Context, sql string, out any) error {
 	data, err := o.run(ctx, "db", "--format", "json", sql)
 	if err != nil {
@@ -75,7 +71,7 @@ func (o *OpenCode) query(ctx context.Context, sql string, out any) error {
 
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
-func (o *OpenCode) readDB(ctx context.Context, t Terminal, peers []Terminal, all bool) (Record, error) {
+func (o *OpenCode) readDB(ctx context.Context, t Terminal, peers []Terminal) (Record, error) {
 	var sessions []struct {
 		ID      string `json:"id"`
 		Dir     string `json:"directory"`
@@ -94,30 +90,24 @@ func (o *OpenCode) readDB(ctx context.Context, t Terminal, peers []Terminal, all
 	if id == "" {
 		return Record{}, errNoSession
 	}
-	window := fmt.Sprintf("and m.id in (select id from message where session_id = %s order by time_created desc limit %d)", quote(id), recentWindow)
-	if all {
-		window = ""
-	}
 	var rows []struct {
 		ID      string `json:"mid"`
 		Created int64  `json:"time_created"`
 		Data    string `json:"md"`
 		Type    string `json:"pt"`
 		Text    string `json:"txt"`
-		Synth   any    `json:"syn"`
 		Tool    string `json:"tl"`
 		Status  string `json:"st"`
 		Box     string `json:"qq"`
 	}
 	sql := "select m.id as mid, m.time_created, m.data as md, json_extract(p.data,'$.type') as pt, json_extract(p.data,'$.text') as txt, " +
-		"json_extract(p.data,'$.synthetic') as syn, json_extract(p.data,'$.tool') as tl, json_extract(p.data,'$.state.status') as st, " +
+		"json_extract(p.data,'$.tool') as tl, json_extract(p.data,'$.state.status') as st, " +
 		"json_extract(p.data,'$.state.input.questions[0].question') as qq from message m left join part p on p.message_id = m.id " +
-		"where m.session_id = " + quote(id) + " " + window + " order by m.time_created, m.id, p.time_created, p.id"
+		"where m.session_id = " + quote(id) + " order by m.time_created, m.id, p.time_created, p.id"
 	if err := o.query(ctx, sql, &rows); err != nil {
 		return Record{}, err
 	}
 	var events []Event
-	synthetic := map[int]bool{} // prompts the program wrote itself, not the owner
 	lastMsg := ""
 	for _, r := range rows {
 		var m struct {
@@ -133,9 +123,6 @@ func (o *OpenCode) readDB(ctx context.Context, t Terminal, peers []Terminal, all
 		e := &events[len(events)-1]
 		switch {
 		case e.Prompt && r.Type == "text":
-			if s, _ := r.Synth.(float64); s != 0 || r.Synth == true {
-				synthetic[len(events)-1] = true
-			}
 			e.Text += r.Text
 		case !e.Prompt && r.Type == "text":
 			e.Text, e.Box = r.Text, ""
@@ -144,11 +131,6 @@ func (o *OpenCode) readDB(ctx context.Context, t Terminal, peers []Terminal, all
 			if r.Tool == "question" && r.Status == "running" {
 				e.Box = r.Box
 			}
-		}
-	}
-	for i := range events {
-		if events[i].Prompt {
-			events[i].Owner = events[i].Text != "" && !synthetic[i] && !FromHC(events[i].Text)
 		}
 	}
 	return Record{Session: id, Events: events, Certain: alone(t, peers)}, nil

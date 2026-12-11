@@ -89,7 +89,7 @@ func ctx(t *testing.T) context.Context {
 }
 
 func question(session, title, why string) needsyou.Question {
-	return needsyou.Question{Session: session, Title: title, Issue: "VRL-1", Why: why, Group: needsyou.GroupNow,
+	return needsyou.Question{Session: session, AgentKey: title, Title: title, Issue: "VRL-1", Why: why, Group: needsyou.GroupNow,
 		Kind: needsyou.QuestionKind, AskedAt: time.Date(2030, 1, 1, 11, 0, 0, 0, time.UTC),
 		Options: []needsyou.Option{{Label: "Drop them", Detail: "both go", Recommended: true}, {Label: "Keep them"}}}
 }
@@ -122,7 +122,7 @@ func (r *rig) answerTo(source, title, text string) (needsyou.Reply, error) {
 	}
 	for _, q := range find(r.t, sources, source).Questions {
 		if q.Title == title {
-			return r.ownerClient().Answer(ctx(r.t), needsyou.AnswerIn{Source: source, Session: q.Session, Title: q.Title, Rev: q.Rev, Text: text})
+			return r.ownerClient().Answer(ctx(r.t), needsyou.AnswerIn{Source: source, Session: q.Session, AgentKey: q.AgentKey, Rev: q.Rev, Text: text})
 		}
 	}
 	r.t.Fatalf("%s has no open question %q", source, title)

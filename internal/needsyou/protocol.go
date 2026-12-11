@@ -11,7 +11,7 @@ package needsyou
 import "time"
 
 // ProtocolVersion is the version every request carries and every reply names. A request of another version is refused.
-const ProtocolVersion = 1
+const ProtocolVersion = 2
 
 // Bucket is the key-value bucket the service owns.
 const Bucket = "needsyou"
@@ -73,19 +73,22 @@ type Option struct {
 }
 
 // Question is one thing that waits on the owner. A source sends everything but Key and Rev, which the service sets: Key
-// names the question (its session and title), Rev changes when what the owner would be answering changes.
+// names the question (its session and AgentKey), Rev changes when what the owner would be answering changes, the title
+// included. AgentKey is the question's name for the agent and the owner: the one an agent writes as `**Key:**` and settles
+// by, so a reworded title is still the same question.
 type Question struct {
-	Session string    `json:"session"` // the harness session that asked
-	Title   string    `json:"title"`
-	Issue   string    `json:"issue,omitempty"`
-	Why     string    `json:"why,omitempty"`
-	Options []Option  `json:"options,omitempty"`
-	Group   string    `json:"group"` // now, later or whenever
-	AskedAt time.Time `json:"asked_at"`
-	Where   string    `json:"where,omitempty"` // where to go: a terminal, a tab or a link
-	Kind    string    `json:"kind"`            // question, go-to-tab or pr
-	Key     string    `json:"key,omitempty"`
-	Rev     string    `json:"rev,omitempty"`
+	Session  string    `json:"session"` // the harness session that asked
+	AgentKey string    `json:"agent_key"`
+	Title    string    `json:"title"`
+	Issue    string    `json:"issue,omitempty"`
+	Why      string    `json:"why,omitempty"`
+	Options  []Option  `json:"options,omitempty"`
+	Group    string    `json:"group"` // now, later or whenever
+	AskedAt  time.Time `json:"asked_at"`
+	Where    string    `json:"where,omitempty"` // where to go: a terminal, a tab or a link
+	Kind     string    `json:"kind"`            // question, go-to-tab or pr
+	Key      string    `json:"key,omitempty"`
+	Rev      string    `json:"rev,omitempty"`
 }
 
 // Answer is the owner's answer to one question, kept until its source confirms the delivery.
@@ -94,9 +97,11 @@ type Answer struct {
 	Source   string    `json:"source"`
 	Key      string    `json:"key"`
 	Session  string    `json:"session"`
-	Title    string    `json:"title"` // the question's, so a late answer is never taken for another question's
+	AgentKey string    `json:"agent_key"` // the question's, so a late answer is never taken for another question's
+	Title    string    `json:"title"`     // for showing an answer whose question is gone
 	Rev      string    `json:"rev"`
 	Text     string    `json:"text"`
+	Dismiss  bool      `json:"dismiss,omitempty"` // clears the question without typing anything
 	At       time.Time `json:"at"`
 	State    string    `json:"state"`
 	FailedAt time.Time `json:"failed_at,omitzero"`
@@ -143,14 +148,16 @@ type ListIn struct {
 	V int `json:"v"`
 }
 
-// AnswerIn answers one question of Source, naming it by its session, its title and its Rev as the list showed them.
+// AnswerIn answers one question of Source, naming it by its session, its AgentKey and its Rev as the list showed them.
+// Dismiss (with no Text) clears the question without typing anything into the session.
 type AnswerIn struct {
-	V       int    `json:"v"`
-	Source  string `json:"source"`
-	Session string `json:"session"`
-	Title   string `json:"title"`
-	Rev     string `json:"rev"`
-	Text    string `json:"text"`
+	V        int    `json:"v"`
+	Source   string `json:"source"`
+	Session  string `json:"session"`
+	AgentKey string `json:"agent_key"`
+	Rev      string `json:"rev"`
+	Text     string `json:"text,omitempty"`
+	Dismiss  bool   `json:"dismiss,omitempty"`
 }
 
 // Reply answers every call. Put returns Cut: how many questions had their text cut. Collect returns Answers, list
