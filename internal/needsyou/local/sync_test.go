@@ -55,7 +55,7 @@ func TestAnAnswerGoesOnlyToTheSessionThatAsked(t *testing.T) {
 	// Two OpenCode terminals in one folder: the session cannot be told apart.
 	oc := &fakeOpenCode{cwd: "/work"}
 	oc.say(format("Which one?"))
-	r.s.Readers = append(r.s.Readers, OpenCode{Run: oc})
+	r.s.Readers = append(r.s.Readers, &OpenCode{Run: oc})
 	r.hc.set(Terminal{Address: "t3", Agent: "opencode", Cwd: "/work"})
 	r.hc.set(Terminal{Address: "t4", Agent: "opencode", Cwd: "/work"})
 	m := r.run()
@@ -111,16 +111,18 @@ func TestNothingIsTypedIntoABlockedSession(t *testing.T) {
 	}
 
 	// A question box that hc does not report as blocked is in the record (OpenCode): a line that only goes to the tab.
-	r3 := newRig(t)
-	oc := &fakeOpenCode{cwd: "/work"}
-	oc.box("Pick a pet?")
-	r3.s.Readers = []Reader{OpenCode{Run: oc}}
-	r3.hc.set(Terminal{Address: "t1", Agent: "opencode", Cwd: "/work"})
-	m3 := r3.run()
-	r3.bus.answer("a1", "ses_1", "Question box: Pick a pet?", "1")
-	r3.run()
-	if titlesOf(m3) != "Question box: Pick a pet?" || len(r3.hc.sent) != 0 || r3.bus.confirmed["a1"] != "answer in its tab" {
-		t.Errorf("question box: %q, typed %v, confirmed %q", titlesOf(m3), r3.hc.sent, r3.bus.confirmed["a1"])
+	for _, v2 := range []bool{false, true} {
+		r3 := newRig(t)
+		oc := &fakeOpenCode{cwd: "/work", v2: v2}
+		oc.box("Pick a pet?")
+		r3.s.Readers = []Reader{&OpenCode{Run: oc}}
+		r3.hc.set(Terminal{Address: "t1", Agent: "opencode", Cwd: "/work"})
+		m3 := r3.run()
+		r3.bus.answer("a1", "ses_1", "Question box: Pick a pet?", "1")
+		r3.run()
+		if titlesOf(m3) != "Question box: Pick a pet?" || len(r3.hc.sent) != 0 || r3.bus.confirmed["a1"] != "answer in its tab" {
+			t.Errorf("v2=%v question box: %q, typed %v, confirmed %q", v2, titlesOf(m3), r3.hc.sent, r3.bus.confirmed["a1"])
+		}
 	}
 }
 
@@ -201,7 +203,7 @@ func TestADeliveredAnswerClearsItsOwnQuestionOnly(t *testing.T) {
 
 // Claim 5: only an owner's typed prompt clears an agent's questions, in each harness; a manager's clear one at a time.
 func TestOnlyAnOwnersPromptClearsAnAgentsQuestions(t *testing.T) {
-	for _, name := range []string{"claude-code", "opencode", "pi"} {
+	for _, name := range []string{"claude-code", "opencode", "opencode 2.x", "pi"} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
 			var h harness
@@ -251,6 +253,39 @@ func TestOnlyAnOwnersPromptClearsAnAgentsQuestions(t *testing.T) {
 	r.claude.say("sess-pm", "Done.\n\n---\n**Needs you**\n\n**Settled:** First?\n\n---")
 	if got := titlesOf(r.run()); got != "Second?" {
 		t.Errorf("after Settled: %q", got)
+	}
+}
+
+// A question box, dismissed or answered, ends its own line and nothing else: a tool result is not the owner's prompt, so
+// the questions a manager's session keeps stay.
+func TestAClosedQuestionBoxEndsItsLineOnly(t *testing.T) {
+	r := newRig(t)
+	r.addClaude("t1", 101, "sess-pm")
+	pm := r.hc.terminals["t1"]
+	pm.Labels = map[string]string{"role": "pm"}
+	r.hc.set(pm)
+	r.s.PersistentLabel = "role=pm"
+	r.claude.say("sess-pm", format("First?"))
+	r.claude.box("sess-pm", "tool-1", "Which editor?")
+	if got := titlesOf(r.run()); got != "First?|Question box: Which editor?" {
+		t.Fatalf("with the box open: %q", got)
+	}
+	pm.Status, pm.StatusKind, pm.StatusMsg = "blocked", "question", "answer: Which editor? (vim / emacs)"
+	r.hc.set(pm)
+	if got := titlesOf(r.run()); got != "First?|Question box: Which editor?" {
+		t.Errorf("with the terminal blocked too, the line keeps its title: %q", got)
+	}
+	pm.Status = "done"
+	r.hc.set(pm)
+	r.claude.result("sess-pm", "tool-1", true) // dismissed: a rejection, then the interrupted line
+	r.claude.interrupted("sess-pm")
+	if got := titlesOf(r.run()); got != "First?" {
+		t.Errorf("after the box was dismissed: %q", got)
+	}
+	r.claude.box("sess-pm", "tool-2", "Which shell?")
+	r.claude.result("sess-pm", "tool-2", false) // answered
+	if got := titlesOf(r.run()); got != "First?" {
+		t.Errorf("after the box was answered: %q", got)
 	}
 }
 
@@ -406,6 +441,10 @@ func TestAMarkedMessageThatCannotBeReadIsOneLine(t *testing.T) {
 			!strings.Contains(open[0].Why, "Two things block") || len(open[0].Options) != 0 {
 			t.Errorf("persistent=%v: unreadable marked message: %+v", persistent, open)
 		}
+	}
+	oneLine := Open(Terminal{Address: "t1"}, Record{Session: "s", Certain: true, Events: []Event{{Text: "**Needs you**\n**A. Which colour?** 1. Red 2. Blue"}}}, false, nil)
+	if len(oneLine) != 1 || oneLine[0].Title != "A. Which colour? 1. Red 2. Blue" {
+		t.Errorf("a title is shown without its bold marks: %+v", oneLine)
 	}
 	open := Open(Terminal{Address: "t1"}, Record{Session: "s", Certain: true, Events: []Event{{Text: readable}}}, false, nil)
 	if len(open) != 1 || open[0].Title != "Keep the rules?" || len(open[0].Options) != 1 {

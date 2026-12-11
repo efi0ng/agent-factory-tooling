@@ -24,6 +24,7 @@ type claudeLine struct {
 	Timestamp string                `json:"timestamp"`
 	Sidechain bool                  `json:"isSidechain"`
 	PromptSrc string                `json:"promptSource"`
+	RowSource string                `json:"rowSource"`
 	Origin    struct{ Kind string } `json:"origin"`
 	Message   struct {
 		ID      string          `json:"id"`
@@ -32,10 +33,12 @@ type claudeLine struct {
 }
 
 type claudeBlock struct {
-	Type  string `json:"type"`
-	Text  string `json:"text"`
-	Name  string `json:"name"`
-	Input struct {
+	Type      string `json:"type"`
+	Text      string `json:"text"`
+	Name      string `json:"name"`
+	ID        string `json:"id"`
+	ToolUseID string `json:"tool_use_id"`
+	Input     struct {
 		Questions []struct {
 			Question string `json:"question"`
 		} `json:"questions"`
@@ -68,11 +71,15 @@ func (c Claude) Read(_ context.Context, t Terminal, _ []Terminal, _ bool) (Recor
 	return Record{Session: s.SessionID, Events: events, Certain: true}, err
 }
 
+// claudeInterrupted is the line Claude Code writes (rowSource "harness") when a question box is dismissed with Esc.
+const claudeInterrupted = "[Request interrupted by user for tool use]"
+
 // claudeEvents turns the lines in order into events. A message's records share its id; it ends in text when the last
-// block that is not thinking is text.
+// block that is not thinking is text. A question box ends, still as that message's last event, when its tool result
+// comes (answered or dismissed) or the interrupted line does: no owner prompt, so the agent's other questions stay.
 func claudeEvents() lineReader {
 	var events []Event
-	var lastID string
+	var lastID, boxID string
 	return lineReader{
 		add: func(line []byte) {
 			var l claudeLine
@@ -82,10 +89,11 @@ func claudeEvents() lineReader {
 			at, _ := time.Parse(time.RFC3339Nano, l.Timestamp)
 			switch l.Type {
 			case "assistant":
-				text, box, ended := claudeEnd(l.Message.Content)
+				text, box, id, ended := claudeEnd(l.Message.Content)
 				if !ended {
 					return
 				}
+				boxID = id
 				if l.Message.ID != "" && l.Message.ID == lastID && len(events) > 0 && !events[len(events)-1].Prompt {
 					events[len(events)-1].Text, events[len(events)-1].Box = text, box
 					return
@@ -93,8 +101,11 @@ func claudeEvents() lineReader {
 				lastID = l.Message.ID
 				events = append(events, Event{At: at, Text: text, Box: box})
 			case "user":
-				if l.Origin.Kind == "" {
-					return // a tool result, or the program's own line
+				if l.Origin.Kind == "" { // a tool result, or the program's own line
+					if n := len(events); n > 0 && events[n-1].Box != "" && claudeClosesBox(l, boxID) {
+						events[n-1].Box = ""
+					}
+					return
 				}
 				text := claudeText(l.Message.Content)
 				owner := l.Origin.Kind == "human" && claudeOwn[l.PromptSrc] && !FromHC(text)
@@ -106,27 +117,39 @@ func claudeEvents() lineReader {
 	}
 }
 
-// claudeEnd is the text a message ends in, or the question of the question box it ends in. ended is false for a message
-// made only of thinking.
-func claudeEnd(raw json.RawMessage) (text, box string, ended bool) {
+// claudeClosesBox says a record without an origin ends the question box whose tool call has this id.
+func claudeClosesBox(l claudeLine, boxID string) bool {
+	var blocks []claudeBlock
+	_ = json.Unmarshal(l.Message.Content, &blocks)
+	for _, b := range blocks {
+		if (b.Type == "tool_result" && b.ToolUseID == boxID) || (l.RowSource == "harness" && b.Text == claudeInterrupted) {
+			return true
+		}
+	}
+	return false
+}
+
+// claudeEnd is the text a message ends in, or the question of the question box it ends in (and its tool call's id).
+// ended is false for a message made only of thinking.
+func claudeEnd(raw json.RawMessage) (text, box, boxID string, ended bool) {
 	var blocks []claudeBlock
 	if json.Unmarshal(raw, &blocks) != nil {
-		return "", "", false
+		return "", "", "", false
 	}
 	for i := len(blocks) - 1; i >= 0; i-- {
 		switch blocks[i].Type {
 		case "thinking", "redacted_thinking":
 			continue
 		case "text":
-			return blocks[i].Text, "", true
+			return blocks[i].Text, "", "", true
 		case "tool_use":
 			if qs := blocks[i].Input.Questions; blocks[i].Name == "AskUserQuestion" && len(qs) > 0 {
-				return "", qs[0].Question, true
+				return "", qs[0].Question, blocks[i].ID, true
 			}
 		}
-		return "", "", true
+		return "", "", "", true
 	}
-	return "", "", false
+	return "", "", "", false
 }
 
 func claudeText(raw json.RawMessage) string {

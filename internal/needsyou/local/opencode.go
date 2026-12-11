@@ -6,41 +6,76 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
-// OpenCode reads OpenCode's database through its own `opencode db` command, so no database driver is needed. It has no
-// process-to-session record: the session is the latest one in the terminal's folder, which is certain only when no other
-// OpenCode terminal shares the folder. A permission prompt leaves no mark there; it is taken from hc's `blocked`.
+// OpenCode reads OpenCode's sessions through its own commands, so no database driver is needed: `opencode db` in 1.x,
+// the background service's API (`opencode api`) in 2.x, which has no `db`. It tries the one that worked last first and
+// remembers which answers. It has no process-to-session record: the session is the latest one in the terminal's folder,
+// which is certain only when no other OpenCode terminal shares the folder. A permission prompt leaves no mark there; it
+// is taken from hc's `blocked`. Use it by pointer.
 type OpenCode struct {
 	Run Runner
 	Bin string // the program, "opencode" when empty
+
+	db atomic.Bool // the last read that worked was by `opencode db`
 }
 
-func (OpenCode) Agent() string { return "opencode" }
+// errNoSession is no session of the terminal yet; it is the same for every version, so the other is not tried.
+var errNoSession = errors.New("no OpenCode session in the terminal's folder yet")
+
+func (o *OpenCode) Read(ctx context.Context, t Terminal, peers []Terminal, all bool) (Record, error) {
+	reads := []func(context.Context, Terminal, []Terminal, bool) (Record, error){o.readAPI, o.readDB}
+	if o.db.Load() {
+		reads[0], reads[1] = reads[1], reads[0]
+	}
+	dbFirst := o.db.Load()
+	var errs []error
+	for i, read := range reads {
+		rec, err := read(ctx, t, peers, all)
+		if err == nil || errors.Is(err, errNoSession) {
+			o.db.Store((i == 0) == dbFirst)
+			return rec, err
+		}
+		errs = append(errs, err)
+	}
+	return Record{}, errors.Join(errs...)
+}
+
+// run runs the program with args and returns what it wrote.
+func (o *OpenCode) run(ctx context.Context, args ...string) ([]byte, error) {
+	bin := o.Bin
+	if bin == "" {
+		bin = "opencode"
+	}
+	r, err := o.Run.Run(ctx, bin, args...)
+	if err != nil {
+		return nil, err
+	}
+	if r.Code != 0 {
+		return nil, fmt.Errorf("opencode %s failed (%d): %s", args[0], r.Code, strings.TrimSpace(string(r.Err)))
+	}
+	return r.Out, nil
+}
+
+func (*OpenCode) Agent() string { return "opencode" }
 
 // recentWindow is how many of the latest messages a record read takes when the session is not a persistent one: a
 // question that is still the last message has only prompts after it.
 const recentWindow = 60
 
-func (o OpenCode) query(ctx context.Context, sql string, out any) error {
-	bin := o.Bin
-	if bin == "" {
-		bin = "opencode"
-	}
-	r, err := o.Run.Run(ctx, bin, "db", "--format", "json", sql)
+func (o *OpenCode) query(ctx context.Context, sql string, out any) error {
+	data, err := o.run(ctx, "db", "--format", "json", sql)
 	if err != nil {
 		return err
 	}
-	if r.Code != 0 {
-		return fmt.Errorf("opencode db failed (%d): %s", r.Code, strings.TrimSpace(string(r.Err)))
-	}
-	return json.Unmarshal(r.Out, out)
+	return json.Unmarshal(data, out)
 }
 
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
-func (o OpenCode) Read(ctx context.Context, t Terminal, peers []Terminal, all bool) (Record, error) {
+func (o *OpenCode) readDB(ctx context.Context, t Terminal, peers []Terminal, all bool) (Record, error) {
 	var sessions []struct {
 		ID      string `json:"id"`
 		Dir     string `json:"directory"`
@@ -57,7 +92,7 @@ func (o OpenCode) Read(ctx context.Context, t Terminal, peers []Terminal, all bo
 		}
 	}
 	if id == "" {
-		return Record{}, errors.New("no OpenCode session in the terminal's folder yet")
+		return Record{}, errNoSession
 	}
 	window := fmt.Sprintf("and m.id in (select id from message where session_id = %s order by time_created desc limit %d)", quote(id), recentWindow)
 	if all {

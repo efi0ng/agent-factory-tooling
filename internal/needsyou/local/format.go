@@ -66,7 +66,7 @@ func ParseBlock(text string) (b Block, ok bool) {
 	}
 	for _, l := range lines[start+1:] {
 		if b.Lead == "" && !ruleRe.MatchString(l) {
-			b.Lead = strings.TrimSpace(strings.Trim(strings.TrimSpace(l), "*_#> "))
+			b.Lead = strings.TrimSpace(strings.Trim(strings.ReplaceAll(strings.TrimSpace(l), "**", ""), "*_#> "))
 		}
 		if ruleRe.MatchString(l) || strings.TrimSpace(l) == "" {
 			inWhy = false
