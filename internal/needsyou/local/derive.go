@@ -84,7 +84,7 @@ func Open(t Terminal, rec Record, deliveries []Delivery, cleared []Clearing) []n
 func lastLine(t Terminal, rec Record, title, ctx string, at time.Time) needsyou.Question {
 	key := DerivedKey(title)
 	return needsyou.Question{Session: rec.Session, AgentKey: key, Issue: IssueOf(key), Title: title, Why: ctx, Group: needsyou.GroupNow,
-		AskedAt: at, Where: t.Address, Kind: needsyou.QuestionKind}
+		AskedAt: at, Where: t.Address, Kind: needsyou.QuestionKind, Asked: true}
 }
 
 // ownEntries matches, in order, each prompt of the record that this program typed with the delivery that typed it: the
@@ -110,7 +110,7 @@ func ownEntries(rec Record, deliveries []Delivery) map[int]*Delivery {
 
 func fromAsked(t Terminal, rec Record, a Asked, at time.Time) needsyou.Question {
 	q := needsyou.Question{Session: rec.Session, AgentKey: a.Key, Title: a.Title, Issue: IssueOf(a.Key), Why: a.Why, Options: a.Options,
-		Group: needsyou.GroupNow, AskedAt: at, Where: t.Address, Kind: needsyou.QuestionKind}
+		Group: needsyou.GroupNow, AskedAt: at, Where: t.Address, Kind: needsyou.QuestionKind, Asked: true}
 	if a.Later != "" {
 		q.Group, q.Why = needsyou.GroupLater, strings.TrimSpace("Later: "+a.Later+". "+a.Why)
 	}

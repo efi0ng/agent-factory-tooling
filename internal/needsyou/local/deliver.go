@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
@@ -134,13 +133,14 @@ func (s *Syncer) type_(ctx context.Context, snap snapshot, a needsyou.Answer, d 
 		s.confirm(ctx, a, false, reason(ErrBlocked))
 		return
 	}
-	e := Delivery{ID: a.ID, AnswerAt: a.At, Terminal: t.Address, Session: a.Session, Key: a.AgentKey, Text: a.Text,
+	typed := a.AgentKey + ": " + a.Text // the key goes with the answer, so the agent never settles another question for it
+	e := Delivery{ID: a.ID, AnswerAt: a.At, Terminal: t.Address, Session: a.Session, Key: a.AgentKey, Text: typed,
 		Phase: PhaseTyping, IntentAt: s.now()}
 	d.Entries = slices.DeleteFunc(d.Entries, func(o Delivery) bool { return o.ID == a.ID })
 	d.Entries = append(d.Entries, e)
 	save()
 	last := len(d.Entries) - 1
-	if err := s.HC.Send(ctx, t.Address, a.Text); err != nil {
+	if err := s.HC.Send(ctx, t.Address, typed); err != nil {
 		if s.confirm(ctx, a, false, reason(err)) || errors.Is(err, ErrBlocked) || errors.Is(err, ErrGone) {
 			d.Entries = slices.Delete(d.Entries, last, last+1)
 			save()
@@ -154,7 +154,7 @@ func (s *Syncer) type_(ctx context.Context, snap snapshot, a needsyou.Answer, d 
 // dismiss clears the open question q without typing: the clearing is kept before the service is told, so a run that
 // stops between finds the answer again and clears it again.
 func (s *Syncer) dismiss(ctx context.Context, snap snapshot, a needsyou.Answer, q needsyou.Question, d *Deliveries, save func()) {
-	if q.Kind == needsyou.KindPR || strings.HasPrefix(q.Session, blockedPrefix) || strings.HasPrefix(q.Title, boxPrefix) {
+	if !q.Asked { // a pull request, a blocked terminal and a question box are not an agent's question
 		s.confirm(ctx, a, false, "only a question can be dismissed; answer this one in its tab or on GitHub")
 		return
 	}

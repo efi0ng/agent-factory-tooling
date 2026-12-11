@@ -1,6 +1,7 @@
 package needsyou_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -343,5 +344,34 @@ func TestADismissalIsAnAnswerWithNoText(t *testing.T) {
 	}
 	if got, _ := pc.Collect(ctx(t)); len(got) != 1 || !got[0].Dismiss || got[0].Text != "" {
 		t.Errorf("the dismissal as its source collects it: %+v", got)
+	}
+}
+
+// A request of protocol version 1 (the last one) is refused and changes nothing.
+func TestARequestOfAnotherProtocolVersionIsRefused(t *testing.T) {
+	r := newRig(t)
+	old := `{"v":1,"questions":[{"session":"s1","agent_key":"k","title":"Old?","group":"now","kind":"question"}]}`
+	msg, err := r.owner.Request(needsyou.Subject("pc", "laptop", needsyou.OpPut), []byte(old), 5*time.Second)
+	if err != nil || !strings.Contains(string(msg.Data), `"ok":false`) || !strings.Contains(string(msg.Data), "protocol version 1") {
+		t.Fatalf("a version-1 put: %s %v", msg.Data, err)
+	}
+	if sources, _ := r.ownerClient().List(ctx(t)); len(sources) != 0 {
+		t.Errorf("the refused request left a list: %+v", sources)
+	}
+}
+
+// Two pull-request lines of one repository (one session, a key each) are two lines with two keys at the service.
+func TestTwoPullRequestLinesOfOneRepositoryAreTwoLines(t *testing.T) {
+	r := newRig(t)
+	line := func(n int) needsyou.Question {
+		return needsyou.Question{Session: "gh:o/r", AgentKey: fmt.Sprintf("PR-%d", n), Title: fmt.Sprintf("Approve PR #%d", n), Group: needsyou.GroupNow, Kind: needsyou.KindPR}
+	}
+	if _, err := r.computer("laptop").Put(ctx(t), []needsyou.Question{line(1), line(2)}); err != nil {
+		t.Fatal(err)
+	}
+	sources, _ := r.ownerClient().List(ctx(t))
+	got := find(t, sources, "pc.laptop").Questions
+	if len(got) != 2 || got[0].Key == got[1].Key {
+		t.Errorf("two PRs: %+v", got)
 	}
 }

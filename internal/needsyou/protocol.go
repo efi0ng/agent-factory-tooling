@@ -87,6 +87,7 @@ type Question struct {
 	AskedAt  time.Time `json:"asked_at"`
 	Where    string    `json:"where,omitempty"` // where to go: a terminal, a tab or a link
 	Kind     string    `json:"kind"`            // question, go-to-tab or pr
+	Asked    bool      `json:"asked,omitempty"` // an agent's own question, so the owner may dismiss it even when it only goes to its tab
 	Key      string    `json:"key,omitempty"`
 	Rev      string    `json:"rev,omitempty"`
 }

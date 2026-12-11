@@ -53,7 +53,7 @@ func TestAnAnswerGoesOnlyToTheSessionThatAsked(t *testing.T) {
 	r.run()
 	r.bus.answer("a1", "sess-b", "Question for B?", "1")
 	r.run()
-	if !reflect.DeepEqual(r.hc.sent, []string{"t2: 1"}) {
+	if !reflect.DeepEqual(r.hc.sent, []string{"t2: " + slug("Question for B?") + ": 1"}) {
 		t.Errorf("typed %v; the answer is B's and goes to its terminal only", r.hc.sent)
 	}
 
@@ -436,5 +436,21 @@ func TestAMarkedMessageThatCannotBeReadIsOneLine(t *testing.T) {
 	open = Open(Terminal{Address: "t1"}, Record{Session: "s", Certain: true, Events: []Event{{Text: readable}}}, nil, nil)
 	if len(open) != 1 || open[0].Title != "Keep the rules?" || len(open[0].Options) != 1 {
 		t.Errorf("a block that reads: %+v", open)
+	}
+}
+
+// Two open pull requests of one repository share a session, so each needs a key of its own: one key would make them one line
+// at the service.
+func TestTwoPullRequestsOfOneRepositoryHaveTwoKeys(t *testing.T) {
+	r := newRig(t)
+	r.s.Run = &fakeGH{prs: []map[string]any{pr(1, "One", false, "h1"), pr(2, "Two", false, "h2")}}
+	r.s.PRs = PRs{Repositories: []string{"o/r"}, Owner: "owner"}
+	r.hc.terminals = map[string]Terminal{}
+	var keys []string
+	for _, q := range r.run().Sources[0].Questions {
+		keys = append(keys, q.Session+" "+q.AgentKey)
+	}
+	if !reflect.DeepEqual(keys, []string{"gh:o/r PR-1", "gh:o/r PR-2"}) {
+		t.Errorf("lines %q: each PR is its own key", keys)
 	}
 }

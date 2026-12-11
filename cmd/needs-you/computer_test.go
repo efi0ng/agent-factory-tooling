@@ -97,3 +97,40 @@ func TestSyncOnAPodSendsItsRequestsAsLinesForTheRelayAndPrintsNoList(t *testing.
 		t.Fatalf("exit %d, requests %v: %s", code, got, errs.String())
 	}
 }
+
+// The computer's file no longer takes `persistent_label`: it is refused, so an old file is noticed.
+func TestAComputerFileWithAnOldKeyIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "computer.toml")
+	body := "source = \"pc.laptop\"\nstate_dir = \"x\"\n[broker]\nurl = \"nats://127.0.0.1:1\"\ncredentials_file = \"c\"\n"
+	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := local.LoadComputerConfig(file); err != nil {
+		t.Fatalf("the file without it: %v", err)
+	}
+	if err := os.WriteFile(file, []byte("persistent_label = \"x\"\n"+body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := local.LoadComputerConfig(file); err == nil || !strings.Contains(err.Error(), "persistent_label") {
+		t.Errorf("a file with persistent_label: %v", err)
+	}
+}
+
+// `answer` takes exactly one of --text and --dismiss: both, or neither, is a usage error before the service is asked.
+func TestAnswerNeedsExactlyOneOfTextAndDismiss(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "computer.toml")
+	body := fmt.Sprintf("source = \"pc.laptop\"\nstate_dir = %q\n[broker]\nurl = \"nats://127.0.0.1:1\"\ncredentials_file = %q\n",
+		filepath.ToSlash(filepath.Join(dir, "state")), filepath.ToSlash(filepath.Join(dir, "none")))
+	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base := []string{"answer", "--config", file, "--source", "pc.laptop", "--session", "s1", "--key", "k1", "--rev", "r1"}
+	for _, extra := range [][]string{{"--text", "yes", "--dismiss"}, {}} {
+		var out, errs bytes.Buffer
+		if code := run(append(slices.Clone(base), extra...), &out, &errs); code != exitUsage {
+			t.Errorf("answer %v exited %d: %s", extra, code, errs.String())
+		}
+	}
+}

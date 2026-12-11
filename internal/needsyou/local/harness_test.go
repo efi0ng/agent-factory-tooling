@@ -18,6 +18,8 @@ type fakeOpenCode struct {
 	cwd  string
 	msgs []ocMessage
 	v2   bool
+
+	messageCalls int // calls of the message list
 }
 
 type ocMessage struct {
@@ -49,7 +51,17 @@ func (f *fakeOpenCode) runV2(args []string) (Result, error) {
 				fmt.Sscan(v, &limit)
 			}
 		}
-		for i := len(f.msgs) - 1; i >= 0 && len(data) < limit; i-- {
+		top := len(f.msgs) // a cursor is the index below which the next page goes on
+		for _, a := range args {
+			if v, ok := strings.CutPrefix(a, "cursor="); ok {
+				fmt.Sscan(v, &top)
+			}
+		}
+		next := any(nil)
+		for i := top - 1; i >= 0 && len(data) < limit; i-- {
+			if len(data) == limit-1 && i > 0 {
+				next = fmt.Sprint(i)
+			}
 			m := f.msgs[i]
 			msg := map[string]any{"id": fmt.Sprint("msg_", i), "time": map[string]any{"created": t0.Add(time.Duration(i) * time.Minute).UnixMilli()}}
 			content := []any{map[string]any{"type": "reasoning", "text": ""}}
@@ -72,7 +84,7 @@ func (f *fakeOpenCode) runV2(args []string) (Result, error) {
 			}
 			data = append(data, msg)
 		}
-		out = map[string]any{"data": data, "cursor": map[string]any{"previous": nil, "next": nil}}
+		out = map[string]any{"data": data, "cursor": map[string]any{"previous": nil, "next": next}}
 	default:
 		return Result{Code: 1, Err: []byte("unknown command")}, nil
 	}
@@ -83,6 +95,9 @@ func (f *fakeOpenCode) runV2(args []string) (Result, error) {
 var windowRe = regexp.MustCompile(`limit (\d+)\)`)
 
 func (f *fakeOpenCode) Run(_ context.Context, _ string, args ...string) (Result, error) {
+	if len(args) > 1 && args[0] == "api" && args[1] == "session.message.list" {
+		f.messageCalls++
+	}
 	if f.v2 {
 		return f.runV2(args)
 	}
