@@ -44,7 +44,7 @@ RUN set -eux; \
     npm install -g --no-fund --no-audit \
       "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
       "@earendil-works/pi-coding-agent@${PI_VERSION}" \
-      "opencode-ai@${OPENCODE_VERSION}"; \
+      "@opencode/cli@${OPENCODE_VERSION}"; \
     pi install "npm:pi-subagents@${PI_SUBAGENTS_VERSION}"; \
     npm cache clean --force; \
     rm -rf "$HOME/.npm" /tmp/*
