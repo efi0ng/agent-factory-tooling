@@ -1,5 +1,9 @@
 # dev-pod changelog
 
+## 0.3.0
+
+A dev pod reports its state. With `[report]` in the project file (`broker`, `driver_credentials_file`, `kind`; optional `cistore`, `status`), `up` asks the broker for a job token named for the pod and puts it in a root-only folder on the pod; the idle guard then reports every 60 s through `cistore report` (state, idle time, unpushed work, when the pod goes, the status command's JSON line) and keeps reporting after it clears the lease marker. Without a token `up` goes on and says the pod will not report. The pod needs `jq` and `cistore`. The guard looks for unpushed work every minute while idle and every 5 minutes while working; its own look and status command never count as work. `list` and `drop` are unchanged. Add `[report]` to the project file to use it; a file without it works as before.
+
 ## 0.2.1
 
 No change of behaviour: rebuilt with the broker config of `internal/brokerconf`, which now also lets the monitor login call `cistore.reports`.
