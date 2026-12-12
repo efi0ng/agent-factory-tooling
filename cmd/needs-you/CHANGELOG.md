@@ -1,5 +1,9 @@
 # needs-you changelog
 
+## 0.3.3
+
+The Go module path is now github.com/efi0ng/efiongs-fomo and --version reports the suite as (efiongs-fomo <suite>), after the repository rename.
+
 ## 0.3.2
 
 Rebuilt: it shares the pool protocol package, which gained optional `origin` and `ran` fields. No change in behaviour.

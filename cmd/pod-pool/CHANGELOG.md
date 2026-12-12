@@ -1,5 +1,9 @@
 # pod-pool changelog
 
+## 0.10.1
+
+The Go module path is now github.com/efi0ng/efiongs-fomo and --version reports the suite as (efiongs-fomo <suite>), after the repository rename.
+
 ## 0.10.0
 
 Every pod the pool rents leaves one record. With `POD_POOL_RECORDS` set to a folder, `pod-pool serve` writes a JSON file `<YYYYMMDD-HHMMSS ended UTC>-<pod>.json` there for each pod that ends (released, dropped, idle, at its cap, unclaimed, lease lapsed, not prepared, rental failed or gone), with its leases, costs, failed tries and the reason; the file is written by rename, off the request path, and holds no address, key or lease id. `pods.request` takes an optional `origin` (`by`, `machine`, `for`); `pods.release` takes optional `ran` (`result`, `harness`, `model`, `model_usd`) and `trial`. The protocol version stays 1, and a caller that sends none of these reads "unknown".

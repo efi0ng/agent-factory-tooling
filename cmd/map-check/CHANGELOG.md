@@ -1,5 +1,9 @@
 # map-check changelog
 
+## 1.7.2
+
+The Go module path is now github.com/efi0ng/efiongs-fomo and --version reports the suite as (efiongs-fomo <suite>), after the repository rename.
+
 ## 1.7.1
 
 No change of behaviour: built with Go 1.27.5 and golang.org/x/net 0.64.0, which fix published vulnerabilities.

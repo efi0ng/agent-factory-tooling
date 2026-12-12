@@ -1,5 +1,9 @@
 # dev-pod changelog
 
+## 0.6.1
+
+The Go module path is now github.com/efi0ng/efiongs-fomo and --version reports the suite as (efiongs-fomo <suite>), after the repository rename.
+
 ## 0.6.0
 
 `dev-pod up` takes `--asked-by` (`session`, `daemon` or `schedule`) and `--asked-for` (an issue or pull request), and sends them with the machine's host name as the pod request's `origin`, for the pod's record.

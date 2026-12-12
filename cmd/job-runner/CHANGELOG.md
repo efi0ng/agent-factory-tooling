@@ -1,5 +1,9 @@
 # job-runner changelog
 
+## 0.1.13
+
+The Go module path is now github.com/efi0ng/efiongs-fomo and --version reports the suite as (efiongs-fomo <suite>), after the repository rename.
+
 ## 0.1.12
 
 Rebuilt: it shares the pool protocol package, which gained optional `origin` and `ran` fields. No change in behaviour.
