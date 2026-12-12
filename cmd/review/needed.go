@@ -7,7 +7,7 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/review/needed"
+	"github.com/efi0ng/efiongs-fomo/internal/review/needed"
 )
 
 // neededCommand prints "yes N" or "no N": whether the branch's diff against base adds at least min-lines lines of code.

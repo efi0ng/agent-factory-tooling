@@ -16,12 +16,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/podssh"
-	"github.com/efi0ng/agent-factory-tooling/internal/podssh/sshtest"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
-	"github.com/efi0ng/agent-factory-tooling/internal/provider"
-	"github.com/efi0ng/agent-factory-tooling/internal/provider/runpod"
-	"github.com/efi0ng/agent-factory-tooling/internal/provider/vast"
+	"github.com/efi0ng/efiongs-fomo/internal/podssh"
+	"github.com/efi0ng/efiongs-fomo/internal/podssh/sshtest"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/provider"
+	"github.com/efi0ng/efiongs-fomo/internal/provider/runpod"
+	"github.com/efi0ng/efiongs-fomo/internal/provider/vast"
 )
 
 const (

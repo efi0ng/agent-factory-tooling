@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/manifest"
-	"github.com/efi0ng/agent-factory-tooling/internal/sourcehash"
+	"github.com/efi0ng/efiongs-fomo/internal/manifest"
+	"github.com/efi0ng/efiongs-fomo/internal/sourcehash"
 )
 
 // platforms are the release targets, as manifest.json names them (<os>-<arch>).

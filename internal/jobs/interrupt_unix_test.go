@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/jobs"
+	"github.com/efi0ng/efiongs-fomo/internal/jobs"
 )
 
 // Claim: stop interrupts a job first, so it can release what it holds, and kills it only after the grace time: a job

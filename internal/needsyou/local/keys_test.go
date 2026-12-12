@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
+	"github.com/efi0ng/efiongs-fomo/internal/needsyou"
 )
 
 // Claims 7 and 8: a question with no key gets the derived one (the issue, then the first and last words of the title, each

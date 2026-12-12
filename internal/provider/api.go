@@ -7,7 +7,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/podssh"
+	"github.com/efi0ng/efiongs-fomo/internal/podssh"
 )
 
 // Want is what a pod must be: the cards allowed (as the provider spells them) and the host's least resources.

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/jobs"
+	"github.com/efi0ng/efiongs-fomo/internal/jobs"
 )
 
 // Claim: over the broker, a request of another protocol version is refused and starts nothing; get of an id the service

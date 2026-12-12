@@ -31,9 +31,9 @@ import (
 
 	"github.com/nats-io/nkeys"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/jobs"
-	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/jobs"
+	"github.com/efi0ng/efiongs-fomo/internal/needsyou"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
 )
 
 // Files written into the output folder.

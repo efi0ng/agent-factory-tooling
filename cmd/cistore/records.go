@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
-	"github.com/efi0ng/agent-factory-tooling/internal/s3"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/s3"
 )
 
 const (

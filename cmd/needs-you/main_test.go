@@ -13,10 +13,10 @@ import (
 
 	"github.com/nats-io/nats.go"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/brokerconf"
-	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool/pooltest"
+	"github.com/efi0ng/efiongs-fomo/internal/brokerconf"
+	"github.com/efi0ng/efiongs-fomo/internal/needsyou"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/pool/pooltest"
 )
 
 // Claim (the Done when): against a real broker, a list, an answer and its delivery go round through `needs-you serve`

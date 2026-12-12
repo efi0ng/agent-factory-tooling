@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/podssh"
-	"github.com/efi0ng/agent-factory-tooling/internal/watchdog"
+	"github.com/efi0ng/efiongs-fomo/internal/podssh"
+	"github.com/efi0ng/efiongs-fomo/internal/watchdog"
 )
 
 // Where the scripts live on the pod: with the watchdog and its marker.

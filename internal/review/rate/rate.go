@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/review/result"
+	"github.com/efi0ng/efiongs-fomo/internal/review/result"
 )
 
 // Plan is one plan's totals over its counted runs.

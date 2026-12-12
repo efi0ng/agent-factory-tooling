@@ -10,8 +10,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/jobtoken"
-	"github.com/efi0ng/agent-factory-tooling/internal/s3"
+	"github.com/efi0ng/efiongs-fomo/internal/jobtoken"
+	"github.com/efi0ng/efiongs-fomo/internal/s3"
 )
 
 // pollEvery is the least gap between two polls of the bucket in one process (the bucket is not

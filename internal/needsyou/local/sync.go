@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
+	"github.com/efi0ng/efiongs-fomo/internal/needsyou"
 )
 
 // resendEvery is how long a list that has not changed is trusted to be at the service: after it the list is sent again,

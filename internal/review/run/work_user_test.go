@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/review/run"
+	"github.com/efi0ng/efiongs-fomo/internal/review/run"
 )
 
 const failingTest = "=== short test summary info ===\nFAILED t::one - assert\n=== 1 failed in 1.00s ===\n"

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
+	"github.com/efi0ng/efiongs-fomo/internal/needsyou"
 )
 
 // blockedPrefix starts the session of a line made from a terminal's `blocked` status: it has none of its own.

@@ -8,13 +8,13 @@ import (
 	"os"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/interrupt"
-	"github.com/efi0ng/agent-factory-tooling/internal/podssh"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool/client"
-	"github.com/efi0ng/agent-factory-tooling/internal/review/config"
-	"github.com/efi0ng/agent-factory-tooling/internal/review/publish"
-	"github.com/efi0ng/agent-factory-tooling/internal/review/run"
+	"github.com/efi0ng/efiongs-fomo/internal/interrupt"
+	"github.com/efi0ng/efiongs-fomo/internal/podssh"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/pool/client"
+	"github.com/efi0ng/efiongs-fomo/internal/review/config"
+	"github.com/efi0ng/efiongs-fomo/internal/review/publish"
+	"github.com/efi0ng/efiongs-fomo/internal/review/run"
 )
 
 // runCommand reviews a branch's pushed head on a leased pod. The exit status is run's: 0 ran, 1 not run, 3 refused (the pool said there is no pod).

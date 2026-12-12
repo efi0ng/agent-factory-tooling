@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/devpod/config"
-	"github.com/efi0ng/agent-factory-tooling/internal/devpod/guard"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
-	"github.com/efi0ng/agent-factory-tooling/internal/watchdog"
+	"github.com/efi0ng/efiongs-fomo/internal/devpod/config"
+	"github.com/efi0ng/efiongs-fomo/internal/devpod/guard"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/watchdog"
 )
 
 // Drop removes a dev pod by name. Without force it first looks at the pod, as the work user, and refuses (Refused) when

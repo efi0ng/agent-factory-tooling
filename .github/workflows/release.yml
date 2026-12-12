@@ -167,7 +167,7 @@ jobs:
             line=$("$binary" --version)
             echo "$line"
             case $line in
-              *"(agent-factory-tooling $TAG)") ;;
+              *"(efiongs-fomo $TAG)") ;;
               *) echo "::error::$(basename "$binary") does not report $TAG"; exit 1 ;;
             esac
           done
@@ -211,4 +211,4 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           gh release create "$TAG" "$RUNNER_TEMP"/dist/* "$RUNNER_TEMP/manifest.json" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --notes-file "$RUNNER_TEMP/notes.md" --title "agent-factory-tooling $TAG"
+            --verify-tag --notes-file "$RUNNER_TEMP/notes.md" --title "efiongs-fomo $TAG"

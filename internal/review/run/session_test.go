@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/review/config"
-	"github.com/efi0ng/agent-factory-tooling/internal/review/run"
-	"github.com/efi0ng/agent-factory-tooling/internal/review/scrub"
+	"github.com/efi0ng/efiongs-fomo/internal/review/config"
+	"github.com/efi0ng/efiongs-fomo/internal/review/run"
+	"github.com/efi0ng/efiongs-fomo/internal/review/scrub"
 )
 
 const (

@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/review/config"
+	"github.com/efi0ng/efiongs-fomo/internal/review/config"
 )
 
 // Local keeps a record on this machine, in a folder under Dir, and pushes nothing anywhere.

@@ -38,7 +38,7 @@ The skills and agent definitions that drive the workflow, and the service that t
 
 ## Releases
 
-Each [release](https://github.com/efi0ng/efiongs-fomo/releases) is tagged `v0.YYYYMMDD.N` and carries, for every tool, `<tool>-windows-amd64.exe`, `<tool>-linux-amd64` and `<tool>-darwin-arm64`, plus `manifest.json`: the suite version, each tool's own version, the hash of its source (`internal/sourcehash`) and each binary's file name and sha256. `<tool> --version` prints both versions, e.g. `map-check v1.0.0 (agent-factory-tooling v0.20261128.0)`. How a release is made: CONTRIBUTING.md.
+Each [release](https://github.com/efi0ng/efiongs-fomo/releases) is tagged `v0.YYYYMMDD.N` and carries, for every tool, `<tool>-windows-amd64.exe`, `<tool>-linux-amd64` and `<tool>-darwin-arm64`, plus `manifest.json`: the suite version, each tool's own version, the hash of its source (`internal/sourcehash`) and each binary's file name and sha256. `<tool> --version` prints both versions, e.g. `map-check v1.0.0 (efiongs-fomo v0.20261128.0)`. How a release is made: CONTRIBUTING.md.
 
 ## Commit checks
 

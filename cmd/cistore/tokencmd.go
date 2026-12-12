@@ -6,7 +6,7 @@ import (
 	"errors"
 	"os"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/jobtoken"
+	"github.com/efi0ng/efiongs-fomo/internal/jobtoken"
 )
 
 // token asks serve for a job's token and Tailscale key and writes both to --out (mode 0600): never to stdout, stderr

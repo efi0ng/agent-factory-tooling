@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
 )
 
 const recordsFolder = "ci-logs/pods"

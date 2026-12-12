@@ -17,7 +17,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/sourcehash"
+	"github.com/efi0ng/efiongs-fomo/internal/sourcehash"
 )
 
 func main() {

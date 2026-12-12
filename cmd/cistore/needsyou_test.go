@@ -14,10 +14,10 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/brokerconf"
-	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
-	"github.com/efi0ng/agent-factory-tooling/internal/needsyou/relay"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool/pooltest"
+	"github.com/efi0ng/efiongs-fomo/internal/brokerconf"
+	"github.com/efi0ng/efiongs-fomo/internal/needsyou"
+	"github.com/efi0ng/efiongs-fomo/internal/needsyou/relay"
+	"github.com/efi0ng/efiongs-fomo/internal/pool/pooltest"
 )
 
 func podQuestion(title string) needsyou.Question {

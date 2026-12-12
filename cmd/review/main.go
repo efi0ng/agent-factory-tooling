@@ -15,7 +15,7 @@ import (
 	"os"
 	"runtime/debug"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/review/run"
+	"github.com/efi0ng/efiongs-fomo/internal/review/run"
 )
 
 const usage = `usage: review run --config F --plan P --branch B --head SHA --prompt FILE --triage-prompt FILE --result FILE [--heartbeat FILE] [--trial]
@@ -67,7 +67,7 @@ func versionLine() string {
 	if ok && info.Main.Version != "" {
 		suite = info.Main.Version
 	}
-	return fmt.Sprintf("review v%s (agent-factory-tooling %s)", Version, suite)
+	return fmt.Sprintf("review v%s (efiongs-fomo %s)", Version, suite)
 }
 
 // parse reads a command's flags; every name in required must be given.

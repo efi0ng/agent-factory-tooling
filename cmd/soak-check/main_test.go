@@ -141,7 +141,7 @@ func TestMissingRecordsRefIsAUsageErrorSaidInWords(t *testing.T) {
 func TestVersionFlagPrintsToolAndSuiteVersion(t *testing.T) {
 	var out, errs bytes.Buffer
 	code := run([]string{"--version"}, &out, &errs)
-	if code != 0 || !strings.HasPrefix(out.String(), "soak-check v"+Version+" (agent-factory-tooling ") ||
+	if code != 0 || !strings.HasPrefix(out.String(), "soak-check v"+Version+" (efiongs-fomo ") ||
 		!strings.HasSuffix(out.String(), ")\n") {
 		t.Errorf("version: %d %q", code, out.String())
 	}

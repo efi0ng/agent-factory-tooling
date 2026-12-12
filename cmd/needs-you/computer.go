@@ -17,10 +17,10 @@ import (
 
 	"github.com/nats-io/nats.go"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
-	"github.com/efi0ng/agent-factory-tooling/internal/needsyou/local"
-	"github.com/efi0ng/agent-factory-tooling/internal/needsyou/relay"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool/client"
+	"github.com/efi0ng/efiongs-fomo/internal/needsyou"
+	"github.com/efi0ng/efiongs-fomo/internal/needsyou/local"
+	"github.com/efi0ng/efiongs-fomo/internal/needsyou/relay"
+	"github.com/efi0ng/efiongs-fomo/internal/pool/client"
 )
 
 // callTimeout bounds one call to the service, so a service out of reach never holds a run.

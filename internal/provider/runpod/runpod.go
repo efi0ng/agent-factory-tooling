@@ -10,10 +10,10 @@ import (
 	"net/url"
 	"slices"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/podssh"
-	"github.com/efi0ng/agent-factory-tooling/internal/provider"
-	"github.com/efi0ng/agent-factory-tooling/internal/provider/rest"
-	"github.com/efi0ng/agent-factory-tooling/internal/watchdog"
+	"github.com/efi0ng/efiongs-fomo/internal/podssh"
+	"github.com/efi0ng/efiongs-fomo/internal/provider"
+	"github.com/efi0ng/efiongs-fomo/internal/provider/rest"
+	"github.com/efi0ng/efiongs-fomo/internal/watchdog"
 )
 
 // BaseURL is RunPod's API.

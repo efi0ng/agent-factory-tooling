@@ -297,7 +297,7 @@ func TestUsageErrorsExitTwo(t *testing.T) {
 			t.Errorf("%v: exit %d, want 2", args, code)
 		}
 	}
-	if code, out, _ := runMain("--version"); code != 0 || !strings.HasPrefix(out, "map-check v"+Version+" (agent-factory-tooling ") ||
+	if code, out, _ := runMain("--version"); code != 0 || !strings.HasPrefix(out, "map-check v"+Version+" (efiongs-fomo ") ||
 		!strings.HasSuffix(out, ")\n") {
 		t.Errorf("version: %d %q", code, out)
 	}

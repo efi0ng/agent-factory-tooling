@@ -179,7 +179,7 @@ func (r *Release) CommitMessage() string {
 
 // TagMessage is the annotated tag's message, which the GitHub Release takes as its notes: a section per raised tool.
 func (r *Release) TagMessage() string {
-	parts := []string{"agent-factory-tooling " + r.Tag}
+	parts := []string{"efiongs-fomo " + r.Tag}
 	for _, name := range r.names() {
 		raised := r.Tools[name]
 		parts = append(parts, "## "+name+" "+raised.Version+"\n\n"+raised.Notes)

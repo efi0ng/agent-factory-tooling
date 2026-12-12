@@ -24,7 +24,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/sigv4"
+	"github.com/efi0ng/efiongs-fomo/internal/sigv4"
 )
 
 const (

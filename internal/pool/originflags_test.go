@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
 )
 
 // Claim: --asked-by and --asked-for, with this machine's host name, make the request's origin; neither flag, no origin;

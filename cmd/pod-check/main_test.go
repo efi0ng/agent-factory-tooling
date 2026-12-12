@@ -106,7 +106,7 @@ func TestCPUTestTimesBothRunsWithTinyWork(t *testing.T) {
 
 func TestRunVersionAndUsage(t *testing.T) {
 	var out, errs bytes.Buffer
-	if code := run([]string{"--version"}, &out, &errs); code != 0 || !strings.HasPrefix(out.String(), "pod-check v"+Version+" (agent-factory-tooling ") {
+	if code := run([]string{"--version"}, &out, &errs); code != 0 || !strings.HasPrefix(out.String(), "pod-check v"+Version+" (efiongs-fomo ") {
 		t.Errorf("version: code %d, out %q", code, out.String())
 	}
 	if code := run([]string{"reading", "--max-workers", "-1"}, &out, &errs); code != 2 {

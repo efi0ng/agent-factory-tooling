@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
 )
 
 // Claim: two requests at the same moment never get the same pod. The first round has one idle pod and a rental that

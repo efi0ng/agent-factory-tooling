@@ -12,10 +12,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/podssh"
-	"github.com/efi0ng/agent-factory-tooling/internal/provider"
-	"github.com/efi0ng/agent-factory-tooling/internal/provider/rest"
-	"github.com/efi0ng/agent-factory-tooling/internal/watchdog"
+	"github.com/efi0ng/efiongs-fomo/internal/podssh"
+	"github.com/efi0ng/efiongs-fomo/internal/provider"
+	"github.com/efi0ng/efiongs-fomo/internal/provider/rest"
+	"github.com/efi0ng/efiongs-fomo/internal/watchdog"
 )
 
 // BaseURL is Vast.ai's API. The list of instances is v1 (v0 answers 410 since 2026-12-07); every other call is v0.

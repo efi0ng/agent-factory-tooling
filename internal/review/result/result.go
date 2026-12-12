@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/review/findings"
-	"github.com/efi0ng/agent-factory-tooling/internal/review/harness"
-	"github.com/efi0ng/agent-factory-tooling/internal/review/pytest"
-	"github.com/efi0ng/agent-factory-tooling/internal/review/testrun"
-	"github.com/efi0ng/agent-factory-tooling/internal/review/triage"
+	"github.com/efi0ng/efiongs-fomo/internal/review/findings"
+	"github.com/efi0ng/efiongs-fomo/internal/review/harness"
+	"github.com/efi0ng/efiongs-fomo/internal/review/pytest"
+	"github.com/efi0ng/efiongs-fomo/internal/review/testrun"
+	"github.com/efi0ng/efiongs-fomo/internal/review/triage"
 )
 
 // Names of the files in a record (besides tests/ and the prompts).

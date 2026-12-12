@@ -7,7 +7,7 @@ import (
 	"io"
 	"log/slog"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
 )
 
 // sweep removes every pod with the pool's prefix through the providers: the way to end the pool's pods when the

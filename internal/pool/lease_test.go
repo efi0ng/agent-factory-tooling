@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
 )
 
 func near(got, want float64) bool { return math.Abs(got-want) < 1e-6 }

@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
+	"github.com/efi0ng/efiongs-fomo/internal/needsyou"
 )
 
 // The delivery phases of an answer the program types: intent is written before the typing, so a run that stops in

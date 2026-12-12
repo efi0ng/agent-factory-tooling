@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/s3"
+	"github.com/efi0ng/efiongs-fomo/internal/s3"
 )
 
 // regularFile is an open regular file, the one the path named when it was checked: a link, a folder or anything

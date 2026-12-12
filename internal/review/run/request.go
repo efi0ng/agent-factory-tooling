@@ -3,8 +3,8 @@ package run
 import (
 	"context"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool/rounds"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/pool/rounds"
 )
 
 // requestPod asks the pool for a pod in rounds. The code is 0 for a grant, ExitRefused when the pool itself said there

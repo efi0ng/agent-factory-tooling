@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
+	"github.com/efi0ng/efiongs-fomo/internal/needsyou"
 )
 
 // Claim 1: a list belongs to the source named by the subject it was sent on, never by what its body says; two of the

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
+	"github.com/efi0ng/efiongs-fomo/internal/needsyou"
 )
 
 // prEvery is how often GitHub is asked: the list phase runs more often than that and reuses the last answer.

@@ -20,9 +20,9 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/jobtoken"
-	"github.com/efi0ng/agent-factory-tooling/internal/s3"
-	"github.com/efi0ng/agent-factory-tooling/internal/secretfile"
+	"github.com/efi0ng/efiongs-fomo/internal/jobtoken"
+	"github.com/efi0ng/efiongs-fomo/internal/s3"
+	"github.com/efi0ng/efiongs-fomo/internal/secretfile"
 )
 
 // linkLife is how long a put link lives.

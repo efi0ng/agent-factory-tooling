@@ -1,4 +1,4 @@
-module github.com/efi0ng/agent-factory-tooling
+module github.com/efi0ng/efiongs-fomo
 
 go 1.27.5
 

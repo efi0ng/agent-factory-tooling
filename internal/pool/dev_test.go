@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
 )
 
 // devConfig has room for 4 pods, 2 of them dev pods (2 kept free).

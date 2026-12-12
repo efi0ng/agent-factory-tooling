@@ -4,7 +4,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
+	"github.com/efi0ng/efiongs-fomo/internal/needsyou"
 )
 
 // Merged is the list the owner reads: every source's questions, with a PR on one line only. Offline says the service

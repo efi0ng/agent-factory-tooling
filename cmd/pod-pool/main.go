@@ -54,11 +54,11 @@ import (
 	"os"
 	"runtime/debug"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/brokerconf"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/brokerconf"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
 )
 
-// suiteVersion is the agent-factory-tooling version in build info: the release tag in a released or `go install`
+// suiteVersion is the efiongs-fomo version in build info: the release tag in a released or `go install`
 // binary, "(devel)" under `go run`, a pseudo-version for `go build` in a checkout, and "(devel)" when there is none.
 func suiteVersion(info *debug.BuildInfo, ok bool) string {
 	if !ok || info.Main.Version == "" {
@@ -69,7 +69,7 @@ func suiteVersion(info *debug.BuildInfo, ok bool) string {
 
 func versionLine() string {
 	info, ok := debug.ReadBuildInfo()
-	return fmt.Sprintf("pod-pool v%s (agent-factory-tooling %s)", Version, suiteVersion(info, ok))
+	return fmt.Sprintf("pod-pool v%s (efiongs-fomo %s)", Version, suiteVersion(info, ok))
 }
 
 const usage = `usage: pod-pool serve --config F [--credentials F]
