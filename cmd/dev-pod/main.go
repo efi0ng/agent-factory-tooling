@@ -14,7 +14,7 @@ import (
 	"os"
 	"runtime/debug"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/devpod"
+	"github.com/efi0ng/efiongs-fomo/internal/devpod"
 )
 
 const usage = `usage: dev-pod up --config F --plan P --harness claude|pi|opencode [--gpu] [--latest] [--json]
@@ -74,7 +74,7 @@ func versionLine() string {
 	if ok && info.Main.Version != "" {
 		suite = info.Main.Version
 	}
-	return fmt.Sprintf("dev-pod v%s (agent-factory-tooling %s)", Version, suite)
+	return fmt.Sprintf("dev-pod v%s (efiongs-fomo %s)", Version, suite)
 }
 
 // parse reads a command's flags; every name in required must be given. It returns the arguments that are no flag.

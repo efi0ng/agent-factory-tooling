@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/review/triage"
+	"github.com/efi0ng/efiongs-fomo/internal/review/triage"
 )
 
 // Schema is told to the harness with the path to write; the README documents it. Every claim has a "how"; a shown claim's names what shows it.

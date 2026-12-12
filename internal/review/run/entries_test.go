@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/review/config"
-	"github.com/efi0ng/agent-factory-tooling/internal/review/run"
+	"github.com/efi0ng/efiongs-fomo/internal/review/config"
+	"github.com/efi0ng/efiongs-fomo/internal/review/run"
 )
 
 // A recorded `go test -json` run of one package with one failing test and one passing.

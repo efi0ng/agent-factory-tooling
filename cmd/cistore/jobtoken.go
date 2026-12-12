@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/jobtoken"
+	"github.com/efi0ng/efiongs-fomo/internal/jobtoken"
 )
 
 // maxTokenLife is the longest a job token lives: the job's own limit.

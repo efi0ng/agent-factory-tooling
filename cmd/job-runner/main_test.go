@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/brokerconf"
-	"github.com/efi0ng/agent-factory-tooling/internal/jobs"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool/pooltest"
+	"github.com/efi0ng/efiongs-fomo/internal/brokerconf"
+	"github.com/efi0ng/efiongs-fomo/internal/jobs"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/pool/pooltest"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 )

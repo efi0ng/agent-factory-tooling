@@ -11,7 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
+	"github.com/efi0ng/efiongs-fomo/internal/needsyou"
 )
 
 // Asked is one question read from the format. Key is the agent's own, or the one DerivedKey makes when it wrote none.

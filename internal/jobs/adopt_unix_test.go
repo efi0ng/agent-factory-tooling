@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/jobs"
+	"github.com/efi0ng/efiongs-fomo/internal/jobs"
 )
 
 // orphan starts a helper job as an earlier run of the service would have (its own process group) and records it as

@@ -9,7 +9,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/secretfile"
+	"github.com/efi0ng/efiongs-fomo/internal/secretfile"
 )
 
 // signingKey is the key that signs job tokens. With a configured file it is read from there, and made (mode 0600)

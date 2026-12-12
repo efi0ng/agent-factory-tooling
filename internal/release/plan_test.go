@@ -77,7 +77,7 @@ func TestPlanRaisesByTheLargestBumpJoinsTheNotesAndLeavesOtherToolsAlone(t *test
 	if got := release.CommitMessage(); got != "Release v0.20261128.1\n\nalpha 1.3.0\n" {
 		t.Errorf("commit message %q", got)
 	}
-	if got := release.TagMessage(); got != "agent-factory-tooling v0.20261128.1\n\n## alpha 1.3.0\n\nAdded a flag.\n\nFixed a thing.\n" {
+	if got := release.TagMessage(); got != "efiongs-fomo v0.20261128.1\n\n## alpha 1.3.0\n\nAdded a flag.\n\nFixed a thing.\n" {
 		t.Errorf("tag message %q", got)
 	}
 }

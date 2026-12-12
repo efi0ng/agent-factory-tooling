@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
+	"github.com/efi0ng/efiongs-fomo/internal/needsyou"
 )
 
 // Claim 8: the format is read in all its forms; a message without it that ends in a question is a plain line.

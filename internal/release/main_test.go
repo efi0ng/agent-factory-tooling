@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/manifest"
-	"github.com/efi0ng/agent-factory-tooling/internal/sourcehash"
+	"github.com/efi0ng/efiongs-fomo/internal/manifest"
+	"github.com/efi0ng/efiongs-fomo/internal/sourcehash"
 )
 
 func write(t *testing.T, path, content string) {
@@ -66,7 +66,7 @@ func TestPrepareWritesTheVersionAndChangelogDeletesTheChangeFilesAndNumbersTheTa
 	if got := read(t, message); got != "Release v0.20261128.1\n\nalpha 1.0.0\n" {
 		t.Errorf("commit message %q", got)
 	}
-	if got := read(t, tagMessage); got != "agent-factory-tooling v0.20261128.1\n\n## alpha 1.0.0\n\nFirst release.\n" {
+	if got := read(t, tagMessage); got != "efiongs-fomo v0.20261128.1\n\n## alpha 1.0.0\n\nFirst release.\n" {
 		t.Errorf("tag message %q", got)
 	}
 }

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/devpod/config"
+	"github.com/efi0ng/efiongs-fomo/internal/devpod/config"
 )
 
 const good = `

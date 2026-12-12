@@ -9,8 +9,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool/client"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/pool/client"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 )

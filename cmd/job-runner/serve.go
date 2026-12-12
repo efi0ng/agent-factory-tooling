@@ -11,7 +11,7 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/jobs"
+	"github.com/efi0ng/efiongs-fomo/internal/jobs"
 )
 
 func serve(args []string, _, errs io.Writer) error {

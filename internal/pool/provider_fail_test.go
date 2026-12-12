@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
 )
 
 // Claim: a provider whose first list fails is down at once, and is asked again after 15, 30, 60, 120 and 120 s while

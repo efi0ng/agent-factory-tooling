@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/review/config"
-	"github.com/efi0ng/agent-factory-tooling/internal/review/gotest"
-	"github.com/efi0ng/agent-factory-tooling/internal/review/pytest"
+	"github.com/efi0ng/efiongs-fomo/internal/review/config"
+	"github.com/efi0ng/efiongs-fomo/internal/review/gotest"
+	"github.com/efi0ng/efiongs-fomo/internal/review/pytest"
 )
 
 // Output is what an entry's command printed and how it exited.

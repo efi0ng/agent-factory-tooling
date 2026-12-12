@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/jobs"
+	"github.com/efi0ng/efiongs-fomo/internal/jobs"
 )
 
 // Claim: a job of a listed kind runs to its end, its record says how (the exit code), and its output is in its log

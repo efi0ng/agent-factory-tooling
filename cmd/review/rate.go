@@ -4,7 +4,7 @@ import (
 	"flag"
 	"io"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/review/rate"
+	"github.com/efi0ng/efiongs-fomo/internal/review/rate"
 )
 
 // rateCommand prints the records' counts per plan: findings by kind, confirmed code bugs, wrong tests and the rate.

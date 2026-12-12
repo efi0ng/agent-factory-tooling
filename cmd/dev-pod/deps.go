@@ -9,12 +9,12 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/brokerconf"
-	"github.com/efi0ng/agent-factory-tooling/internal/devpod"
-	"github.com/efi0ng/agent-factory-tooling/internal/devpod/config"
-	"github.com/efi0ng/agent-factory-tooling/internal/jobtoken"
-	"github.com/efi0ng/agent-factory-tooling/internal/podssh"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool/client"
+	"github.com/efi0ng/efiongs-fomo/internal/brokerconf"
+	"github.com/efi0ng/efiongs-fomo/internal/devpod"
+	"github.com/efi0ng/efiongs-fomo/internal/devpod/config"
+	"github.com/efi0ng/efiongs-fomo/internal/jobtoken"
+	"github.com/efi0ng/efiongs-fomo/internal/podssh"
+	"github.com/efi0ng/efiongs-fomo/internal/pool/client"
 )
 
 type realClock struct{}

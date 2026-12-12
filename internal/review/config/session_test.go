@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/review/config"
+	"github.com/efi0ng/efiongs-fomo/internal/review/config"
 )
 
 func sessionConfig() config.Config {

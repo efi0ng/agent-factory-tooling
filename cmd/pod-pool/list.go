@@ -11,7 +11,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
 )
 
 // list asks the service for its pods; --json prints the reply as received, what monitors read.

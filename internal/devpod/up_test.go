@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/devpod"
-	"github.com/efi0ng/agent-factory-tooling/internal/devpod/config"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/devpod"
+	"github.com/efi0ng/efiongs-fomo/internal/devpod/config"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
 )
 
 // Claim 4: a secret file's text is only ever the input of its upload: it is in no command, no other upload's data, no

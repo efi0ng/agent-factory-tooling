@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/review/config"
-	"github.com/efi0ng/agent-factory-tooling/internal/review/findings"
-	"github.com/efi0ng/agent-factory-tooling/internal/review/testrun"
+	"github.com/efi0ng/efiongs-fomo/internal/review/config"
+	"github.com/efi0ng/efiongs-fomo/internal/review/findings"
+	"github.com/efi0ng/efiongs-fomo/internal/review/testrun"
 )
 
 // writerFooter tells the harness where to write its findings and its catching tests, and what shape the findings have.

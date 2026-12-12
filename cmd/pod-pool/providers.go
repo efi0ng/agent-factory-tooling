@@ -7,11 +7,11 @@ import (
 	"os"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/podssh"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
-	"github.com/efi0ng/agent-factory-tooling/internal/provider"
-	"github.com/efi0ng/agent-factory-tooling/internal/provider/runpod"
-	"github.com/efi0ng/agent-factory-tooling/internal/provider/vast"
+	"github.com/efi0ng/efiongs-fomo/internal/podssh"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/provider"
+	"github.com/efi0ng/efiongs-fomo/internal/provider/runpod"
+	"github.com/efi0ng/efiongs-fomo/internal/provider/vast"
 )
 
 // buildProviders makes the configured providers in the order tried. Commands that only list and remove need no SSH

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/podssh"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
-	"github.com/efi0ng/agent-factory-tooling/internal/watchdog"
+	"github.com/efi0ng/efiongs-fomo/internal/podssh"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/watchdog"
 )
 
 // tries is how many offers one rental may use before it gives up: each is a pod that is paid for until removed.

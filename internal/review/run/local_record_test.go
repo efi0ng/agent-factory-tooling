@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/review/publish"
-	"github.com/efi0ng/agent-factory-tooling/internal/review/run"
+	"github.com/efi0ng/efiongs-fomo/internal/review/publish"
+	"github.com/efi0ng/efiongs-fomo/internal/review/run"
 )
 
 // Claim: a config with no record_ref gets the local publisher (no git), and a run with it leaves its record in

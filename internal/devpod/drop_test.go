@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/devpod"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/devpod"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
 )
 
 var listed = pool.PodView{Name: "dev-pod-1", Kind: pool.KindDev, Address: "203.0.113.5", Port: 22022, User: "root", HostKey: "ssh-ed25519 AAAAhost", Leased: &pool.Leased{Plan: "p1"}}

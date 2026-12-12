@@ -13,8 +13,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
-	"github.com/efi0ng/agent-factory-tooling/internal/needsyou/relay"
+	"github.com/efi0ng/efiongs-fomo/internal/needsyou"
+	"github.com/efi0ng/efiongs-fomo/internal/needsyou/relay"
 )
 
 // needsYou is `cistore needs-you [--open-file F] -- COMMAND...`, run by a pod's guard as root. It starts COMMAND (as the

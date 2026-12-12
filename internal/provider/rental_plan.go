@@ -4,7 +4,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
 )
 
 // devIdle is how long a dev pod's own watchdog waits after its lease marker goes before it removes the pod: the service

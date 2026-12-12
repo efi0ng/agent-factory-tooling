@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool/pooltest"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/pool/pooltest"
 )
 
 // Claim: `list --provider` and `sweep` use only the providers, with no broker (the file names none, so a connection

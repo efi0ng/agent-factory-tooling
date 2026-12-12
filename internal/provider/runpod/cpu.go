@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/provider"
+	"github.com/efi0ng/efiongs-fomo/internal/provider"
 )
 
 var _ provider.CPUAPI = (*API)(nil)

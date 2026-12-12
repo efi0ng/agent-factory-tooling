@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/devpod"
-	"github.com/efi0ng/agent-factory-tooling/internal/devpod/config"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/devpod"
+	"github.com/efi0ng/efiongs-fomo/internal/devpod/config"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
 )
 
 // call is one command or upload a pod was given.

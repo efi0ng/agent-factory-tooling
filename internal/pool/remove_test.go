@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
 )
 
 // Claim: a pod released with remove is removed through its provider and never granted to a waiting request (a new pod

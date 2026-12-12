@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/review/run"
+	"github.com/efi0ng/efiongs-fomo/internal/review/run"
 )
 
 // finished fails the test when done does not close at once: a release that waits for a stuck command shows as a hang.

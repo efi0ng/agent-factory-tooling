@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/review/gotest"
+	"github.com/efi0ng/efiongs-fomo/internal/review/gotest"
 )
 
 // testdata/failing.json is `go test -count=1 -json ./...` as Go 1.27 printed it for two packages: one with a pass, a

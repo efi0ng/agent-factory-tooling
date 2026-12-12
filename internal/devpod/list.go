@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/devpod/config"
-	"github.com/efi0ng/agent-factory-tooling/internal/devpod/guard"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/devpod/config"
+	"github.com/efi0ng/efiongs-fomo/internal/devpod/guard"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
 )
 
 // Row is one dev pod. State is "working", "idle" or "" (can't tell); Unpushed is nil when it can't tell, and Detail

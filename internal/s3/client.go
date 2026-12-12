@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/sigv4"
+	"github.com/efi0ng/efiongs-fomo/internal/sigv4"
 )
 
 // MetaSHA256 is the user-metadata header that holds an object's hex sha256 (an S3 listing gives only an ETag).

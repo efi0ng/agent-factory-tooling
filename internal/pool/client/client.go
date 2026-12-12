@@ -7,8 +7,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/brokerconf"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/brokerconf"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
 	"github.com/nats-io/nats.go"
 )
 

@@ -19,9 +19,9 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/s3"
-	"github.com/efi0ng/agent-factory-tooling/internal/secretfile"
-	"github.com/efi0ng/agent-factory-tooling/internal/sigv4"
+	"github.com/efi0ng/efiongs-fomo/internal/s3"
+	"github.com/efi0ng/efiongs-fomo/internal/secretfile"
+	"github.com/efi0ng/efiongs-fomo/internal/sigv4"
 )
 
 const usage = `usage: cistore <command> [args] [--config FILE] [--secrets-file FILE]...
@@ -42,7 +42,7 @@ const usage = `usage: cistore <command> [args] [--config FILE] [--secrets-file F
 --secrets-file: a file holding the key values (repeatable, a later one wins); else the files SECRETS_FILES names
 (";" separated, %NAME% and a leading ~ expanded). The process environment holds no key values.`
 
-// suiteVersion is the agent-factory-tooling version in build info, as the other tools say it.
+// suiteVersion is the efiongs-fomo version in build info, as the other tools say it.
 func suiteVersion(info *debug.BuildInfo, ok bool) string {
 	if !ok || info.Main.Version == "" {
 		return "(devel)"
@@ -52,7 +52,7 @@ func suiteVersion(info *debug.BuildInfo, ok bool) string {
 
 func versionLine() string {
 	info, ok := debug.ReadBuildInfo()
-	return fmt.Sprintf("cistore v%s (agent-factory-tooling %s)", Version, suiteVersion(info, ok))
+	return fmt.Sprintf("cistore v%s (efiongs-fomo %s)", Version, suiteVersion(info, ok))
 }
 
 // usageError is a mistake in how the program was called or configured: exit 2.

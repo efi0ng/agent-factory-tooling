@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/jobtoken"
+	"github.com/efi0ng/efiongs-fomo/internal/jobtoken"
 )
 
 // jobFileEnv names the job file. When it names a file that exists, put and put-dir run in client mode.

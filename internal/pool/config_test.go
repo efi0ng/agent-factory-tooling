@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
 )
 
 // Claim: the pool file is read as given; an unknown key, a prefix that could match other pods, or a limit left out is

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/provider/rest"
+	"github.com/efi0ng/efiongs-fomo/internal/provider/rest"
 )
 
 // Claim: an answer whose body is cut off (200 headers, then a hang until the caller's deadline) or empty where the

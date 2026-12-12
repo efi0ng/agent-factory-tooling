@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/review/rate"
-	"github.com/efi0ng/agent-factory-tooling/internal/review/result"
+	"github.com/efi0ng/efiongs-fomo/internal/review/rate"
+	"github.com/efi0ng/efiongs-fomo/internal/review/result"
 )
 
 // Claim 8: per plan, the findings by kind, confirmed code bugs, wrong tests and the wrong-test rate; trials, runs that did

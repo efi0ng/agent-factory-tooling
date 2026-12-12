@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/podssh"
-	"github.com/efi0ng/agent-factory-tooling/internal/podssh/sshtest"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
-	"github.com/efi0ng/agent-factory-tooling/internal/provider"
-	"github.com/efi0ng/agent-factory-tooling/internal/provider/vast"
+	"github.com/efi0ng/efiongs-fomo/internal/podssh"
+	"github.com/efi0ng/efiongs-fomo/internal/podssh/sshtest"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/provider"
+	"github.com/efi0ng/efiongs-fomo/internal/provider/vast"
 )
 
 // listing is a provider API that lists given pods and records what it is asked to remove.

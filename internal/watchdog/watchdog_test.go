@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/provider/runpod"
-	"github.com/efi0ng/agent-factory-tooling/internal/provider/vast"
-	"github.com/efi0ng/agent-factory-tooling/internal/watchdog"
+	"github.com/efi0ng/efiongs-fomo/internal/provider/runpod"
+	"github.com/efi0ng/efiongs-fomo/internal/provider/vast"
+	"github.com/efi0ng/efiongs-fomo/internal/watchdog"
 )
 
 // shell is the sh the script runs under; without one the test is skipped, which the run's output shows.

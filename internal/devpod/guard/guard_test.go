@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/devpod/guard"
+	"github.com/efi0ng/efiongs-fomo/internal/devpod/guard"
 )
 
 // aliveChildren lists the recorded children still running: a pid that exists and is not a zombie

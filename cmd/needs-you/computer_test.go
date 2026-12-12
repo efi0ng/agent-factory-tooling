@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/brokerconf"
-	"github.com/efi0ng/agent-factory-tooling/internal/needsyou"
-	"github.com/efi0ng/agent-factory-tooling/internal/needsyou/local"
-	"github.com/efi0ng/agent-factory-tooling/internal/needsyou/relay"
-	"github.com/efi0ng/agent-factory-tooling/internal/pool"
+	"github.com/efi0ng/efiongs-fomo/internal/brokerconf"
+	"github.com/efi0ng/efiongs-fomo/internal/needsyou"
+	"github.com/efi0ng/efiongs-fomo/internal/needsyou/local"
+	"github.com/efi0ng/efiongs-fomo/internal/needsyou/relay"
+	"github.com/efi0ng/efiongs-fomo/internal/pool"
 )
 
 // With the service out of reach `list` still prints the last list sync kept and its time, marked offline; `answer`

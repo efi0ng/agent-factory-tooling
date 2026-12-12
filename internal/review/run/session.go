@@ -12,11 +12,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/efi0ng/agent-factory-tooling/internal/podssh"
-	"github.com/efi0ng/agent-factory-tooling/internal/review/config"
-	"github.com/efi0ng/agent-factory-tooling/internal/review/harness"
-	"github.com/efi0ng/agent-factory-tooling/internal/review/result"
-	"github.com/efi0ng/agent-factory-tooling/internal/review/testrun"
+	"github.com/efi0ng/efiongs-fomo/internal/podssh"
+	"github.com/efi0ng/efiongs-fomo/internal/review/config"
+	"github.com/efi0ng/efiongs-fomo/internal/review/harness"
+	"github.com/efi0ng/efiongs-fomo/internal/review/result"
+	"github.com/efi0ng/efiongs-fomo/internal/review/testrun"
 )
 
 const (
