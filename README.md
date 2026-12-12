@@ -1,6 +1,7 @@
-# agent-factory-tooling
+# efiongs-fomo
 
-Generic Go tooling for agent-driven development workflows. MIT licensed.
+Efiong's (Agentic Software) Factory Operation Model. MIT licensed.
+An opinionated operating model for agentic software engineering.
 
 ## Releases
 
